@@ -1,6 +1,7 @@
--- PrismTwin Hosted Blind Backtest Arena & Saved Runs Schema (Supabase / PostgreSQL)
+-- PrismTwin Hosted Blind Backtest Arena & Saved Runs Schema (Shared Supabase Project Safe)
+-- Uses explicit `prismtwin_` table prefixes to coexist cleanly inside an existing Supabase project.
 
-CREATE TABLE IF NOT EXISTS public.blind_backtests (
+CREATE TABLE IF NOT EXISTS public.prismtwin_blind_backtests (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     event_slug TEXT UNIQUE NOT NULL,
     title_en TEXT NOT NULL,
@@ -20,7 +21,7 @@ CREATE TABLE IF NOT EXISTS public.blind_backtests (
     synthetic_watermark BOOLEAN NOT NULL DEFAULT TRUE
 );
 
-CREATE TABLE IF NOT EXISTS public.shared_runs (
+CREATE TABLE IF NOT EXISTS public.prismtwin_shared_runs (
     run_id TEXT PRIMARY KEY,
     scenario_id TEXT NOT NULL,
     strategy_id TEXT NOT NULL,
@@ -31,11 +32,24 @@ CREATE TABLE IF NOT EXISTS public.shared_runs (
     synthetic_watermark BOOLEAN NOT NULL DEFAULT TRUE
 );
 
-ALTER TABLE public.blind_backtests ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.shared_runs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.prismtwin_blind_backtests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.prismtwin_shared_runs ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "Public read blind backtests"
-    ON public.blind_backtests FOR SELECT USING (true);
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policies
+        WHERE schemaname = 'public' AND tablename = 'prismtwin_blind_backtests' AND policyname = 'Public read prismtwin blind backtests'
+    ) THEN
+        CREATE POLICY "Public read prismtwin blind backtests"
+            ON public.prismtwin_blind_backtests FOR SELECT USING (true);
+    END IF;
 
-CREATE POLICY "Public read shared runs"
-    ON public.shared_runs FOR SELECT USING (true);
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policies
+        WHERE schemaname = 'public' AND tablename = 'prismtwin_shared_runs' AND policyname = 'Public read prismtwin shared runs'
+    ) THEN
+        CREATE POLICY "Public read prismtwin shared runs"
+            ON public.prismtwin_shared_runs FOR SELECT USING (true);
+    END IF;
+END $$;
