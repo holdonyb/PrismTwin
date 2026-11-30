@@ -1,7 +1,9 @@
-"""WindTunnelEngine: Modular 10k-100k+ Multi-Agent Monte Carlo Ensemble Orchestrator."""
+"""WindTunnelEngine: High-performance multi-threaded 10k-100k+ Monte Carlo Ensemble Orchestrator."""
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import os
 import time
 import uuid
 import numpy as np
@@ -27,14 +29,16 @@ from prismtwin.models import (
 )
 from prismtwin.scenarios.catalog import get_scenario
 
+_NUM_ARCH = len(ARCHETYPE_NAMES)
+_MAX_WORKERS = min(8, max(2, os.cpu_count() or 4))
+
 
 class WindTunnelEngine:
     """
-    Production-grade modular multi-agent orchestrator uniting:
-    - PopulationRegistry (Tier-1 Anchors + Tier-2 Expressive + Tier-3 10k-100k Vector Agents)
-    - ForYouRecSys (Horse-race velocity pool + platform moderation + Streisand rebound)
-    - GEORagSimulator (40-source AI-Search citation & pollution dynamics)
-    - RedSwarmBandit (Adaptive malicious AI swarm)
+    Ultra-fast modular multi-agent orchestrator:
+    - Single-pass np.bincount cluster telemetry (eliminates 18x boolean mask scans per tick)
+    - In-place float32 vectorized Tier-3 dynamics (GIL-releasing SIMD)
+    - Multi-threaded ThreadPoolExecutor across Monte Carlo ensemble worlds
     """
 
     def simulate_world(
@@ -51,6 +55,7 @@ class WindTunnelEngine:
         pop = PopulationRegistry.build_from_scenario(scenario, population_size, rng)
         t3 = pop.tier3_vector
         t2 = pop.tier2_cohort
+        n3 = t3.count
 
         kol_luck = float(np.clip(rng.normal(1.0, 0.16), 0.65, 1.45))
         recsys = ForYouRecSys(
@@ -84,15 +89,35 @@ class WindTunnelEngine:
         geo_series = np.zeros(ticks, dtype=np.float64)
         swarm_series = np.zeros(ticks, dtype=np.float64)
 
-        # Precompute archetype masks on Tier-3 for fast vectorized updates
-        arch_masks = {name: (t3.arch_ids == idx) for idx, name in enumerate(ARCHETYPE_NAMES)}
-        fact_mask = arch_masks["FactChecker"].astype(np.float32)
-        meme_mask = arch_masks["MemeMaker"].astype(np.float32)
-        trader_mask = arch_masks["PanicTrader"].astype(np.float32)
+        # Precompute archetype counts once + lightweight float32 sensitivity vectors
+        arch_ids = t3.arch_ids
+        arch_counts = np.bincount(arch_ids, minlength=_NUM_ARCH).astype(np.float64)
+        arch_shares = (arch_counts / max(n3, 1)) * 100.0
+        safe_counts = np.maximum(arch_counts, 1.0)
+
+        fact_idx = ARCHETYPE_NAMES.index("FactChecker")
+        meme_idx = ARCHETYPE_NAMES.index("MemeMaker")
+        trader_idx = ARCHETYPE_NAMES.index("PanicTrader")
+
+        cred_sens = np.ones(n3, dtype=np.float32)
+        cred_sens[arch_ids == fact_idx] = 1.55
+        cred_sens[arch_ids == trader_idx] = 1.25
+        meme_boost = np.full(n3, 1.18, dtype=np.float32)
+        meme_boost[arch_ids == meme_idx] = 1.60
+
+        # Pre-allocate reusable float32 scratch buffers to minimize GC pressure at 100k scale
+        wake_prob = np.empty(n3, dtype=np.float32)
+        rand_buf = np.empty(n3, dtype=np.float32)
+        delta_buf = np.empty(n3, dtype=np.float32)
 
         narrative_velocity = 0.28 * kol_luck
         blue_active = False
-        cluster_frames: list[dict[str, dict[str, float]]] = []
+        fy_w = np.float32(for_you_weight)
+        sg_w = np.float32(1.0 - for_you_weight)
+        aff_term = np.float32(0.45) * t3.topic_affinity
+
+        # Compact 3D numeric array for cluster telemetry: (ticks, _NUM_ARCH, 3) -> [exposed_pct, avg_sent, panic_pct]
+        cluster_mat = np.zeros((ticks, _NUM_ARCH, 3), dtype=np.float64)
 
         for t in range(ticks):
             # 1. Blue Team Strategy Injection
@@ -134,48 +159,62 @@ class WindTunnelEngine:
             t2_shift = -0.11 * t2.susceptibility * active_swarm_pressure
             if blue_active:
                 t2_shift = t2_shift + 0.18 * t2.susceptibility * (0.7 * strategy.credibility_boost + 0.3 * strategy.empathy_score)
-            t2.belief = np.clip(t2.belief + t2_shift * 0.35, -1.0, 1.0).astype(np.float32)
+            np.clip(t2.belief + t2_shift * 0.35, -1.0, 1.0, out=t2.belief)
 
-            # 4. Tier-3 Vectorized For-You RecSys Exposure & Bounded-Confidence Belief Update
+            # 4. Tier-3 Vectorized For-You RecSys Exposure & Bounded-Confidence Update (in-place SIMD)
             current_reach = float(t3.exposed.mean())
             feed_vel, _feed_bias = recsys.compute_feed_pressure(t, current_reach)
             blended_velocity = 0.65 * narrative_velocity + 0.35 * feed_vel
 
-            for_you_score = (
-                for_you_weight * (0.45 * t3.topic_affinity + 0.55 * np.tanh(blended_velocity * recsys.virality_boost))
-                + (1.0 - for_you_weight) * (0.30 + 0.70 * current_reach)
-            )
-            wake_prob = np.clip(0.16 + 0.16 * for_you_score - 0.06 * t3.fatigue, 0.03, 0.55)
-            rand_exp = rng.random(t3.count, dtype=np.float32)
-            t3.exposed |= (~t3.exposed) & (rand_exp < wake_prob * (0.55 + 0.55 * blended_velocity))
+            vel_scalar = np.float32(0.55 * np.tanh(blended_velocity * recsys.virality_boost))
+            sg_scalar = np.float32(sg_w * (0.30 + 0.70 * current_reach))
+            # wake_prob = clip(0.16 + 0.16 * (fy_w * (aff_term + vel_scalar) + sg_scalar) - 0.06 * fatigue, 0.03, 0.55)
+            np.add(aff_term, vel_scalar, out=wake_prob)
+            wake_prob *= fy_w
+            wake_prob += sg_scalar
+            wake_prob *= np.float32(0.16)
+            wake_prob += np.float32(0.16)
+            wake_prob -= np.float32(0.06) * t3.fatigue
+            np.clip(wake_prob, 0.03, 0.55, out=wake_prob)
 
-            active_viewers = t3.exposed & (rng.random(t3.count, dtype=np.float32) < wake_prob)
-            active_f = active_viewers.astype(np.float32)
-            t3.fatigue = np.clip(t3.fatigue + active_f * 0.08, 0.0, 1.5)
+            rng.random(n3, dtype=np.float32, out=rand_buf)
+            exp_thresh = np.float32(0.55 + 0.55 * blended_velocity)
+            t3.exposed |= (~t3.exposed) & (rand_buf < wake_prob * exp_thresh)
 
-            red_pull = -0.145 * t3.susceptibility * (0.55 + 0.65 * active_swarm_pressure) * (1.0 - 0.35 * t3.fatigue)
+            rng.random(n3, dtype=np.float32, out=rand_buf)
+            active_viewers = t3.exposed & (rand_buf < wake_prob)
+            t3.fatigue[active_viewers] = np.minimum(t3.fatigue[active_viewers] + np.float32(0.08), np.float32(1.5))
+
+            # Compute belief delta only in-place
+            red_coeff = np.float32(-0.145 * (0.55 + 0.65 * active_swarm_pressure))
+            np.multiply(t3.susceptibility, red_coeff, out=delta_buf)
+            delta_buf *= np.float32(1.0) - np.float32(0.35) * t3.fatigue
             if recsys.streisand_triggered:
-                red_pull = red_pull * (1.18 + 0.42 * meme_mask)
+                delta_buf *= meme_boost
 
-            blue_pull = np.zeros(t3.count, dtype=np.float32)
+            # Bounded-confidence gate
+            gate_thresh = np.float32(0.45 * active_swarm_pressure)
+            red_gate = np.abs(t3.belief + np.float32(0.85)) <= (t3.confirm_radius + gate_thresh)
+            delta_buf *= red_gate
+
             if blue_active:
                 dt = t - trigger_tick
                 ramp = min(1.0, (dt + 1) / 3.0) * float(np.exp(-0.04 * max(0, dt - 6)))
-                cred_sens = 1.0 + 0.55 * fact_mask + 0.25 * trader_mask
-                blue_pull = (
-                    0.24
-                    * ramp
-                    * (0.70 * strategy.credibility_boost + 0.30 * strategy.empathy_score)
-                    * cred_sens
-                    * t3.susceptibility
-                )
+                blue_coeff = np.float32(0.24 * ramp * (0.70 * strategy.credibility_boost + 0.30 * strategy.empathy_score))
+                delta_buf += blue_coeff * cred_sens * t3.susceptibility
 
-            red_gate = (np.abs(t3.belief + 0.85) <= (t3.confirm_radius + 0.45 * active_swarm_pressure)).astype(np.float32)
-            t3.belief = np.clip(t3.belief + active_f * (red_pull * red_gate + blue_pull), -1.0, 1.0)
+            t3.belief[active_viewers] = np.clip(t3.belief[active_viewers] + delta_buf[active_viewers], -1.0, 1.0)
 
             # 5. Update Narrative Velocity
-            exposed_belief = t3.belief[t3.exposed] if t3.exposed.any() else t3.belief
-            hostile_share = float((exposed_belief < -0.30).mean())
+            exposed_count = int(t3.exposed.sum())
+            if exposed_count > 0:
+                hostile_mask = t3.belief < np.float32(-0.30)
+                hostile_share = float((hostile_mask & t3.exposed).sum() / exposed_count)
+                panic_exposed = float(((t3.belief < np.float32(-0.28)) & t3.exposed).sum() / exposed_count)
+            else:
+                hostile_share = 0.2
+                panic_exposed = 0.2
+
             if blue_active and strategy.credibility_boost > 0.5 and not recsys.streisand_triggered:
                 narrative_velocity = float(np.clip(narrative_velocity * 0.84 + 0.06 * hostile_share, 0.08, 1.8))
             else:
@@ -200,15 +239,11 @@ class WindTunnelEngine:
                 trigger_tick=trigger_tick,
             )
 
-            # 7. Record Macro & Spatial Cluster Frame Telemetry
+            # 7. Record Macro & Single-Pass bincount Cluster Telemetry (3 scans instead of 18!)
+            reach_frac = exposed_count / max(n3, 1)
             raw_panic = float(
                 np.clip(
-                    100.0
-                    * (
-                        0.52 * (exposed_belief < -0.28).mean()
-                        + 0.28 * float(t3.exposed.mean()) * hostile_share
-                        + 0.20 * (geo_pollution / 100.0)
-                    ),
+                    100.0 * (0.52 * panic_exposed + 0.28 * reach_frac * hostile_share + 0.20 * (geo_pollution / 100.0)),
                     2.0,
                     98.0,
                 )
@@ -221,23 +256,16 @@ class WindTunnelEngine:
 
             panic_series[t] = raw_panic
             trust_series[t] = raw_trust
-            reach_series[t] = float(t3.exposed.mean() * 100.0)
+            reach_series[t] = reach_frac * 100.0
             geo_series[t] = geo_pollution
             swarm_series[t] = swarm_share
 
-            # Capture cluster telemetry frame for animated timeline scrubbing
-            frame_stats: dict[str, dict[str, float]] = {}
-            for cname, mask in arch_masks.items():
-                if mask.any():
-                    frame_stats[cname] = {
-                        "share_pct": float(mask.mean() * 100.0),
-                        "exposed_pct": float(t3.exposed[mask].mean() * 100.0),
-                        "avg_sentiment": float(t3.belief[mask].mean()),
-                        "panic_pct": float((t3.belief[mask] < -0.28).mean() * 100.0),
-                    }
-                else:
-                    frame_stats[cname] = {"share_pct": 0.0, "exposed_pct": 0.0, "avg_sentiment": 0.0, "panic_pct": 0.0}
-            cluster_frames.append(frame_stats)
+            exp_sums = np.bincount(arch_ids, weights=t3.exposed, minlength=_NUM_ARCH)
+            sent_sums = np.bincount(arch_ids, weights=t3.belief, minlength=_NUM_ARCH)
+            panic_sums = np.bincount(arch_ids, weights=(t3.belief < np.float32(-0.28)), minlength=_NUM_ARCH)
+            cluster_mat[t, :, 0] = (exp_sums / safe_counts) * 100.0
+            cluster_mat[t, :, 1] = sent_sums / safe_counts
+            cluster_mat[t, :, 2] = (panic_sums / safe_counts) * 100.0
 
         return {
             "panic": panic_series,
@@ -246,7 +274,8 @@ class WindTunnelEngine:
             "geo": geo_series,
             "swarm": swarm_series,
             "streisand": recsys.streisand_triggered,
-            "cluster_frames": cluster_frames,
+            "arch_shares": arch_shares,
+            "cluster_mat": cluster_mat,
             "geo_sources": geo_sim.top_cited_sources(ticks - 1, k=4),
         }
 
@@ -259,23 +288,9 @@ class WindTunnelEngine:
         strategy = strategy_map[req.strategy_id]
         trigger_tick = req.trigger_tick if req.trigger_tick is not None else strategy.default_trigger_tick
 
-        panic_mat = np.zeros((req.ensemble_size, req.ticks), dtype=np.float64)
-        trust_mat = np.zeros((req.ensemble_size, req.ticks), dtype=np.float64)
-        reach_mat = np.zeros((req.ensemble_size, req.ticks), dtype=np.float64)
-        geo_mat = np.zeros((req.ensemble_size, req.ticks), dtype=np.float64)
-        swarm_mat = np.zeros((req.ensemble_size, req.ticks), dtype=np.float64)
-        streisand_flags = np.zeros(req.ensemble_size, dtype=np.float64)
-
-        # Accumulate per-tick cluster frames across ensemble worlds
-        frame_accum: list[dict[str, dict[str, list[float]]]] = [
-            {k: {"share_pct": [], "exposed_pct": [], "avg_sentiment": [], "panic_pct": []} for k in ARCHETYPE_NAMES}
-            for _ in range(req.ticks)
-        ]
-        last_geo_sources: list[dict] = []
-
-        for m in range(req.ensemble_size):
+        def _run_one(m: int) -> dict:
             world_rng = np.random.default_rng(req.seed + m * 7919)
-            res = self.simulate_world(
+            return self.simulate_world(
                 scenario=scenario,
                 strategy=strategy,
                 trigger_tick=trigger_tick,
@@ -285,20 +300,25 @@ class WindTunnelEngine:
                 for_you_weight=req.for_you_weight,
                 rng=world_rng,
             )
-            panic_mat[m] = res["panic"]
-            trust_mat[m] = res["trust"]
-            reach_mat[m] = res["reach"]
-            geo_mat[m] = res["geo"]
-            swarm_mat[m] = res["swarm"]
-            streisand_flags[m] = 1.0 if res["streisand"] else 0.0
-            if m == 0:
-                last_geo_sources = res["geo_sources"]
-            for t_idx, fstats in enumerate(res["cluster_frames"]):
-                for cname, cvals in fstats.items():
-                    for mk, mv in cvals.items():
-                        frame_accum[t_idx][cname][mk].append(mv)
 
-        streisand_prob = float(streisand_flags.mean())
+        # Parallelize across CPU cores (NumPy releases GIL during vectorized float32 ops)
+        if req.ensemble_size >= 4 and req.population_size >= 5_000:
+            with ThreadPoolExecutor(max_workers=min(_MAX_WORKERS, req.ensemble_size)) as pool:
+                world_results = list(pool.map(_run_one, range(req.ensemble_size)))
+        else:
+            world_results = [_run_one(m) for m in range(req.ensemble_size)]
+
+        panic_mat = np.stack([r["panic"] for r in world_results], axis=0)
+        trust_mat = np.stack([r["trust"] for r in world_results], axis=0)
+        reach_mat = np.stack([r["reach"] for r in world_results], axis=0)
+        geo_mat = np.stack([r["geo"] for r in world_results], axis=0)
+        swarm_mat = np.stack([r["swarm"] for r in world_results], axis=0)
+        streisand_prob = float(np.mean([1.0 if r["streisand"] else 0.0 for r in world_results]))
+
+        mean_shares = np.mean(np.stack([r["arch_shares"] for r in world_results], axis=0), axis=0)
+        mean_clusters = np.mean(np.stack([r["cluster_mat"] for r in world_results], axis=0), axis=0)
+        last_geo_sources = world_results[0]["geo_sources"]
+
         timeline = [
             TickEnsemblePoint(
                 tick=t,
@@ -315,22 +335,19 @@ class WindTunnelEngine:
 
         cluster_frames: list[list[ClusterNodeTelemetry]] = []
         for t_idx in range(req.ticks):
-            frame_nodes: list[ClusterNodeTelemetry] = []
-            for cname in ARCHETYPE_NAMES:
-                spec = ARCHETYPE_SPECS[cname]
-                agg = frame_accum[t_idx][cname]
-                frame_nodes.append(
-                    ClusterNodeTelemetry(
-                        id=cname,
-                        label=spec["label"],
-                        share_pct=round(float(np.mean(agg["share_pct"])), 1),
-                        exposed_pct=round(float(np.mean(agg["exposed_pct"])), 1),
-                        avg_sentiment=round(float(np.mean(agg["avg_sentiment"])), 3),
-                        panic_pct=round(float(np.mean(agg["panic_pct"])), 1),
-                        x=spec["x"],
-                        y=spec["y"],
-                    )
+            frame_nodes = [
+                ClusterNodeTelemetry(
+                    id=cname,
+                    label=ARCHETYPE_SPECS[cname]["label"],
+                    share_pct=round(float(mean_shares[c_idx]), 1),
+                    exposed_pct=round(float(mean_clusters[t_idx, c_idx, 0]), 1),
+                    avg_sentiment=round(float(mean_clusters[t_idx, c_idx, 1]), 3),
+                    panic_pct=round(float(mean_clusters[t_idx, c_idx, 2]), 1),
+                    x=ARCHETYPE_SPECS[cname]["x"],
+                    y=ARCHETYPE_SPECS[cname]["y"],
                 )
+                for c_idx, cname in enumerate(ARCHETYPE_NAMES)
+            ]
             cluster_frames.append(frame_nodes)
 
         peak_panic_p50 = round(float(np.max([pt.panic.p50 for pt in timeline])), 2)
@@ -378,8 +395,8 @@ class WindTunnelEngine:
                     zh=f"传播拓扑假设：{int(req.for_you_weight * 100)}% 算法推荐赛马池 + {int((1 - req.for_you_weight) * 100)}% 关注关系流。",
                 ),
                 BilingualText(
-                    en=f"3-tier engine: {req.ensemble_size} parallel worlds × {req.population_size:,} individual float32 agents.",
-                    zh=f"三层框架引擎：{req.ensemble_size} 平行宇宙 × {req.population_size:,} 独立个体状态智能体。",
+                    en=f"3-tier SIMD engine: {req.ensemble_size} parallel worlds × {req.population_size:,} individual float32 agents.",
+                    zh=f"三层并行 SIMD 引擎：{req.ensemble_size} 平行宇宙 × {req.population_size:,} 独立个体状态智能体。",
                 ),
             ],
         )
@@ -427,10 +444,11 @@ class WindTunnelEngine:
 
 def _quantiles(arr_2d: np.ndarray, tick_idx: int) -> QuantileBand:
     col = arr_2d[:, tick_idx]
+    p10, p50, p90 = np.percentile(col, [10, 50, 90])
     return QuantileBand(
-        p10=round(float(np.percentile(col, 10)), 2),
-        p50=round(float(np.percentile(col, 50)), 2),
-        p90=round(float(np.percentile(col, 90)), 2),
+        p10=round(float(p10), 2),
+        p50=round(float(p50), 2),
+        p90=round(float(p90), 2),
     )
 
 

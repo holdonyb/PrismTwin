@@ -1,11 +1,13 @@
-"""FastAPI server for PrismTwin v0.2 Open-Core Wind Tunnel & Multi-Agent Framework."""
+"""FastAPI server for PrismTwin v0.2 with GZip compression, LRU caching, and non-blocking SQLite writes."""
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import os
 from pathlib import Path
-from fastapi import FastAPI, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 
 from prismtwin import __version__
 from prismtwin.engine.benchmark import run_benchmark_suite
@@ -27,12 +29,18 @@ from prismtwin.storage.sqlite_store import SQLiteRunStore
 DB_PATH = Path(os.environ.get("PRISMTWIN_DB_PATH", "data/prismtwin.db"))
 store = SQLiteRunStore(DB_PATH)
 
+# Bounded LRU response cache for deterministic runs (< 1 ms repeat latency)
+_SIM_CACHE: OrderedDict[tuple, SimulationResult] = OrderedDict()
+_BENCH_CACHE: BenchmarkSuiteReport | None = None
+_MAX_CACHE = 128
+
 app = FastAPI(
     title="PrismTwin Counterfactual Narrative Wind Tunnel API",
     version=__version__,
     description="Zero-dependency 10k-100k Multi-Agent Monte Carlo Simulation & GEO Pollution Wargaming API.",
 )
 
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -42,6 +50,20 @@ app.add_middleware(
 )
 
 
+def _cache_key(req: SimulationRequest) -> tuple:
+    return (
+        req.scenario_id,
+        req.strategy_id,
+        req.trigger_tick,
+        req.population_size,
+        req.ensemble_size,
+        req.ticks,
+        round(req.red_swarm_multiplier, 3),
+        round(req.for_you_weight, 3),
+        req.seed,
+    )
+
+
 @app.get("/api/health")
 def health() -> dict:
     return {
@@ -49,6 +71,7 @@ def health() -> dict:
         "version": __version__,
         "sandbox_mode": "defensive_closed_only",
         "max_population": 100_000,
+        "perf_features": ["simd_float32", "multithread_ensemble", "gzip", "lru_cache"],
     }
 
 
@@ -71,13 +94,20 @@ def api_register_custom_scenario(scenario: ScenarioConfig) -> ScenarioConfig:
 
 
 @app.post("/api/simulations/run", response_model=SimulationResult)
-async def api_run_simulation(req: SimulationRequest) -> SimulationResult:
+async def api_run_simulation(req: SimulationRequest, bg: BackgroundTasks) -> SimulationResult:
+    use_byok = bool(req.byok and req.byok.enabled and req.byok.api_key.strip())
+    key = _cache_key(req)
+    if not use_byok and key in _SIM_CACHE:
+        _SIM_CACHE.move_to_end(key)
+        cached = _SIM_CACHE[key]
+        return cached
+
     try:
         result = run_ensemble_simulation(req)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    if req.byok and req.byok.enabled and req.byok.api_key.strip():
+    if use_byok and req.byok:
         scenario = get_scenario(req.scenario_id)
         strat = next(s for s in scenario.strategies if s.id == req.strategy_id)
         enriched, used_llm, cost = await enrich_posts_with_byok(
@@ -90,19 +120,23 @@ async def api_run_simulation(req: SimulationRequest) -> SimulationResult:
         if used_llm:
             result.summary.llm_mode = "byok_hybrid"
             result.summary.estimated_cost_usd = cost
+    else:
+        _SIM_CACHE[key] = result
+        if len(_SIM_CACHE) > _MAX_CACHE:
+            _SIM_CACHE.popitem(last=False)
 
-    store.save_run(result)
+    bg.add_task(store.save_run, result)
     return result
 
 
 @app.post("/api/simulations/compare", response_model=CompareResult)
-def api_compare_strategies(req: CompareRequest) -> CompareResult:
+def api_compare_strategies(req: CompareRequest, bg: BackgroundTasks) -> CompareResult:
     try:
         result = compare_strategies(req)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     for run in result.runs:
-        store.save_run(run)
+        bg.add_task(store.save_run, run)
     return result
 
 
@@ -113,7 +147,10 @@ async def api_interrogate(req: InterrogateRequest) -> InterrogateResponse:
 
 @app.get("/api/benchmarks", response_model=BenchmarkSuiteReport)
 def api_benchmarks() -> BenchmarkSuiteReport:
-    return run_benchmark_suite(population_size=10_000, ensemble_size=12)
+    global _BENCH_CACHE
+    if _BENCH_CACHE is None:
+        _BENCH_CACHE = run_benchmark_suite(population_size=10_000, ensemble_size=12)
+    return _BENCH_CACHE
 
 
 @app.get("/api/runs")

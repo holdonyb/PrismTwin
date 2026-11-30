@@ -30,7 +30,7 @@ function nodeColor(panicPct: number, avgSentiment: number): string {
   return "#38bdf8";
 }
 
-export function ContagionMap({
+export const ContagionMap = React.memo(function ContagionMap({
   clusters,
   streisandProb,
   activeHour,
@@ -163,4 +163,4 @@ export function ContagionMap({
       </svg>
     </div>
   );
-}
+});

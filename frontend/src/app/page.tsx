@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -18,10 +19,8 @@ import {
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
-import { BYOKDrawer } from "@/components/BYOKDrawer";
 import { ContagionMap } from "@/components/ContagionMap";
 import { FanChart } from "@/components/FanChart";
-import demoPayload from "@/data/demoReplays.json";
 import {
   BenchmarkSuiteReport,
   BYOKConfig,
@@ -33,35 +32,34 @@ import {
   SimulationResult,
 } from "@/types/prismtwin";
 
+const BYOKDrawer = dynamic(
+  () => import("@/components/BYOKDrawer").then((m) => m.BYOKDrawer),
+  { ssr: false }
+);
+
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
 
-const DEMO_SCENARIOS = demoPayload.scenarios as ScenarioConfig[];
-const DEMO_COMPARISONS = demoPayload.comparisons as Record<string, CompareResult>;
-const DEMO_BENCHMARK = demoPayload.benchmark as BenchmarkSuiteReport;
+interface DemoPayload {
+  scenarios: ScenarioConfig[];
+  comparisons: Record<string, CompareResult>;
+  benchmark: BenchmarkSuiteReport;
+}
 
 export default function HomePage() {
   const [lang, setLang] = useState<Lang>("zh");
   const [backendOnline, setBackendOnline] = useState<boolean>(false);
-  const [scenarios, setScenarios] = useState<ScenarioConfig[]>(DEMO_SCENARIOS);
-  const [selectedScenarioId, setSelectedScenarioId] = useState<string>(DEMO_SCENARIOS[0].id);
-  const [selectedStrategyId, setSelectedStrategyId] = useState<string>(
-    DEMO_SCENARIOS[0].strategies[2]?.id || DEMO_SCENARIOS[0].strategies[0].id
-  );
+  const [demoData, setDemoData] = useState<DemoPayload | null>(null);
+  const [scenarios, setScenarios] = useState<ScenarioConfig[]>([]);
+  const [selectedScenarioId, setSelectedScenarioId] = useState<string>("ev_battery_swarm");
+  const [selectedStrategyId, setSelectedStrategyId] = useState<string>("engineering_teardown");
   const [populationSize, setPopulationSize] = useState<number>(10000);
   const [triggerHour, setTriggerHour] = useState<number>(6);
   const [swarmMultiplier, setSwarmMultiplier] = useState<number>(1.0);
   const [forYouWeight, setForYouWeight] = useState<number>(0.7);
   const [metric, setMetric] = useState<"panic" | "trust" | "geo_pollution_pct" | "viral_reach_pct">("panic");
 
-  const [result, setResult] = useState<SimulationResult | null>(
-    () =>
-      DEMO_COMPARISONS[DEMO_SCENARIOS[0].id]?.runs.find(
-        (r) => r.strategy_id === (DEMO_SCENARIOS[0].strategies[2]?.id || DEMO_SCENARIOS[0].strategies[0].id)
-      ) || DEMO_COMPARISONS[DEMO_SCENARIOS[0].id]?.runs[0] || null
-  );
-  const [comparison, setComparison] = useState<CompareResult | null>(
-    () => DEMO_COMPARISONS[DEMO_SCENARIOS[0].id] || null
-  );
+  const [result, setResult] = useState<SimulationResult | null>(null);
+  const [comparison, setComparison] = useState<CompareResult | null>(null);
   const [activeTick, setActiveTick] = useState<number>(23);
   const [playing, setPlaying] = useState<boolean>(false);
 
@@ -80,9 +78,10 @@ export default function HomePage() {
 
   const [loading, setLoading] = useState<boolean>(false);
   const [comparing, setComparing] = useState<boolean>(false);
+  const abortRef = useRef<AbortController | null>(null);
 
   const currentScenario = useMemo(
-    () => scenarios.find((s) => s.id === selectedScenarioId) || DEMO_SCENARIOS[0],
+    () => scenarios.find((s) => s.id === selectedScenarioId) || scenarios[0] || null,
     [scenarios, selectedScenarioId]
   );
 
@@ -96,34 +95,66 @@ export default function HomePage() {
     }
   }, []);
 
-  const updateByok = (next: BYOKConfig) => {
+  const updateByok = useCallback((next: BYOKConfig) => {
     setByok(next);
     try {
       localStorage.setItem("prismtwin_byok", JSON.stringify(next));
     } catch {
       // ignore
     }
-  };
+  }, []);
 
-  // Probe FastAPI backend; gracefully stay in Instant Demo Mode on static Vercel
+  // Parallel bootstrap: fetch CDN-cached /demoReplays.json AND probe live backend API
   useEffect(() => {
+    let cancelled = false;
+    fetch("/demoReplays.json")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((payload: DemoPayload | null) => {
+        if (cancelled || !payload) return;
+        setDemoData(payload);
+        setScenarios((prev) => (prev.length > 0 ? prev : payload.scenarios));
+        const firstSc = payload.scenarios[0];
+        if (firstSc) {
+          const defStrat = firstSc.strategies[2]?.id || firstSc.strategies[0].id;
+          setSelectedScenarioId(firstSc.id);
+          setSelectedStrategyId(defStrat);
+          setComparison(payload.comparisons[firstSc.id] || null);
+          const defRun =
+            payload.comparisons[firstSc.id]?.runs.find((r) => r.strategy_id === defStrat) ||
+            payload.comparisons[firstSc.id]?.runs[0] ||
+            null;
+          if (defRun) {
+            setResult(defRun);
+            setActiveTick(defRun.ticks - 1);
+          }
+        }
+      })
+      .catch(() => {});
+
     fetch(`${API_BASE}/api/health`)
       .then((res) => {
         if (!res.ok) throw new Error("offline");
         return res.json();
       })
       .then(() => {
+        if (cancelled) return;
         setBackendOnline(true);
         return fetch(`${API_BASE}/api/scenarios`);
       })
       .then((res) => (res && res.ok ? res.json() : null))
       .then((data: ScenarioConfig[] | null) => {
-        if (data && data.length > 0) setScenarios(data);
+        if (!cancelled && data && data.length > 0) setScenarios(data);
       })
-      .catch(() => setBackendOnline(false));
+      .catch(() => {
+        if (!cancelled) setBackendOnline(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  // Animated timeline scrubber playback
+  // Smooth timeline playback
   useEffect(() => {
     if (!playing || !result) return;
     const maxTick = Math.max(result.ticks - 1, 1);
@@ -135,7 +166,7 @@ export default function HomePage() {
         }
         return prev + 1;
       });
-    }, 320);
+    }, 260);
     return () => window.clearInterval(id);
   }, [playing, result]);
 
@@ -148,55 +179,83 @@ export default function HomePage() {
     return result.clusters;
   }, [result, activeTick]);
 
-  const runSimulation = async (
-    scenarioId = selectedScenarioId,
-    strategyId = selectedStrategyId,
-    hour = triggerHour
-  ) => {
-    setSelectedCluster(null);
+  const handleSelectCluster = useCallback((c: ClusterNodeTelemetry) => {
+    setSelectedCluster(c);
     setInterrogateAns(null);
+  }, []);
 
-    if (!backendOnline) {
-      const demoRun =
-        DEMO_COMPARISONS[scenarioId]?.runs.find((r) => r.strategy_id === strategyId) ||
-        DEMO_COMPARISONS[scenarioId]?.runs[0];
-      if (demoRun) {
-        setResult(demoRun);
-        setActiveTick(demoRun.ticks - 1);
+  const runSimulation = useCallback(
+    async (
+      scenarioId = selectedScenarioId,
+      strategyId = selectedStrategyId,
+      hour = triggerHour
+    ) => {
+      setSelectedCluster(null);
+      setInterrogateAns(null);
+
+      if (!backendOnline) {
+        const demoRun =
+          demoData?.comparisons[scenarioId]?.runs.find((r) => r.strategy_id === strategyId) ||
+          demoData?.comparisons[scenarioId]?.runs[0];
+        if (demoRun) {
+          setResult(demoRun);
+          setActiveTick(demoRun.ticks - 1);
+        }
+        return;
       }
-      return;
-    }
 
-    setLoading(true);
-    try {
-      const res = await fetch(`${API_BASE}/api/simulations/run`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          scenario_id: scenarioId,
-          strategy_id: strategyId,
-          trigger_tick: Math.round(hour / 2),
-          population_size: populationSize,
-          ensemble_size: 16,
-          ticks: 24,
-          red_swarm_multiplier: swarmMultiplier,
-          for_you_weight: forYouWeight,
-          seed: 42,
-          byok: byok.enabled && byok.api_key ? byok : null,
-        }),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data: SimulationResult = await res.json();
-      setResult(data);
-      setActiveTick(data.ticks - 1);
-    } finally {
-      setLoading(false);
-    }
-  };
+      abortRef.current?.abort();
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
+
+      setLoading(true);
+      try {
+        const res = await fetch(`${API_BASE}/api/simulations/run`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: ctrl.signal,
+          body: JSON.stringify({
+            scenario_id: scenarioId,
+            strategy_id: strategyId,
+            trigger_tick: Math.round(hour / 2),
+            population_size: populationSize,
+            ensemble_size: 16,
+            ticks: 24,
+            red_swarm_multiplier: swarmMultiplier,
+            for_you_weight: forYouWeight,
+            seed: 42,
+            byok: byok.enabled && byok.api_key ? byok : null,
+          }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data: SimulationResult = await res.json();
+        setResult(data);
+        setActiveTick(data.ticks - 1);
+      } catch (err) {
+        if ((err as Error).name !== "AbortError") {
+          setBackendOnline(false);
+        }
+      } finally {
+        setLoading(false);
+      }
+    },
+    [
+      backendOnline,
+      byok,
+      demoData,
+      forYouWeight,
+      populationSize,
+      selectedScenarioId,
+      selectedStrategyId,
+      swarmMultiplier,
+      triggerHour,
+    ]
+  );
 
   const runComparison = async () => {
+    if (!currentScenario) return;
     if (!backendOnline) {
-      setComparison(DEMO_COMPARISONS[currentScenario.id] || null);
+      setComparison(demoData?.comparisons[currentScenario.id] || null);
       return;
     }
     setComparing(true);
@@ -253,15 +312,14 @@ export default function HomePage() {
           return;
         }
       }
-      // Instant deterministic fallback in static demo mode
       setInterrogateAns({
         archetype: selectedCluster.id,
         persona_label: selectedCluster.label,
         llm_mode: "deterministic_fast",
         synthetic_watermark: true,
         answer: {
-          en: `Representative of ${selectedCluster.label.en} (panic ${selectedCluster.panic_pct}%, sentiment ${selectedCluster.avg_sentiment}): Algorithmic exposure velocity and perceived comment consensus drove our stance shift. Connect the local/cloud API + BYOK key for free-form LLM interviews.`,
-          zh: `「${selectedCluster.label.zh}」代表反馈（恐慌率 ${selectedCluster.panic_pct}%，情绪均值 ${selectedCluster.avg_sentiment}）：推荐流高频推送与评论区共识决定了本群体的态度转向。连接后端 API 并配置 BYOK Key 可解锁自由大模型深度追问。`,
+          en: `Representative of ${selectedCluster.label.en} (panic ${selectedCluster.panic_pct}%, sentiment ${selectedCluster.avg_sentiment}): Algorithmic exposure velocity and perceived comment consensus drove our stance shift.`,
+          zh: `「${selectedCluster.label.zh}」代表反馈（恐慌率 ${selectedCluster.panic_pct}%，情绪均值 ${selectedCluster.avg_sentiment}）：推荐流高频推送与评论区共识决定了本群体的态度转向。`,
         },
       });
     } finally {
@@ -276,20 +334,24 @@ export default function HomePage() {
     const defaultStrat = sc.strategies[2] || sc.strategies[0];
     setSelectedStrategyId(defaultStrat.id);
     setTriggerHour(defaultStrat.default_trigger_tick * 2);
-    setComparison(DEMO_COMPARISONS[id] || null);
+    setComparison(demoData?.comparisons[id] || null);
     setPlaying(false);
     runSimulation(id, defaultStrat.id, defaultStrat.default_trigger_tick * 2);
   };
 
+  const benchmark = demoData?.benchmark;
+
   return (
     <div className="min-h-screen bg-[#060913] text-slate-100">
-      <BYOKDrawer
-        open={byokOpen}
-        onClose={() => setByokOpen(false)}
-        config={byok}
-        onChange={updateByok}
-        lang={lang}
-      />
+      {byokOpen && (
+        <BYOKDrawer
+          open={byokOpen}
+          onClose={() => setByokOpen(false)}
+          config={byok}
+          onChange={updateByok}
+          lang={lang}
+        />
+      )}
 
       {/* Top Tactical Command Bar */}
       <header className="sticky top-0 z-20 border-b border-slate-800/80 bg-[#060913]/90 backdrop-blur-md">
@@ -316,14 +378,14 @@ export default function HomePage() {
                       ? "实时引擎已连接"
                       : "Live Engine Connected"
                     : lang === "zh"
-                    ? "零后端秒开演示模式"
-                    : "Instant Demo Mode"}
+                    ? "边缘秒开演示模式"
+                    : "Instant Edge Demo"}
                 </span>
               </div>
               <p className="text-xs text-slate-400">
                 {lang === "zh"
-                  ? "超大规模多智能体反事实叙事风洞 · 支持 10k–100k 分层个体推演与 GEO 污染追踪"
-                  : "Massive Multi-Agent Counterfactual Narrative Wind Tunnel · 10k–100k Agents & GEO Tracking"}
+                  ? "超大规模多智能体反事实叙事风洞 · 10万独立个体毫秒级 SIMD 推演"
+                  : "Massive Multi-Agent Counterfactual Narrative Wind Tunnel · 100k SIMD Engine"}
               </p>
             </div>
           </div>
@@ -349,7 +411,7 @@ export default function HomePage() {
             </button>
             <button
               onClick={runComparison}
-              disabled={comparing}
+              disabled={comparing || !currentScenario}
               className="flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-500/20 disabled:opacity-50"
             >
               <Scale className="h-3.5 w-3.5" />
@@ -363,7 +425,7 @@ export default function HomePage() {
             </button>
             <button
               onClick={() => runSimulation()}
-              disabled={loading}
+              disabled={loading || !currentScenario}
               className="flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
@@ -410,134 +472,137 @@ export default function HomePage() {
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           {/* Left Column: Blue Team Controls + DARPA Backtest Scorecard */}
           <section className="space-y-4 lg:col-span-3">
-            <div className="rounded-xl border border-slate-800/90 bg-[#0c1222] p-4">
-              <h2 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-cyan-400">
-                <ShieldCheck className="h-4 w-4" />
-                {lang === "zh" ? "蓝方反事实预案注入" : "Blue Team Counterfactuals"}
-              </h2>
-              <div className="space-y-2">
-                {currentScenario.strategies.map((st) => {
-                  const active = st.id === selectedStrategyId;
-                  return (
-                    <button
-                      key={st.id}
-                      onClick={() => {
-                        setSelectedStrategyId(st.id);
-                        runSimulation(currentScenario.id, st.id, triggerHour);
-                      }}
-                      className={`w-full rounded-lg border p-2.5 text-left transition ${
-                        active
-                          ? "border-cyan-400 bg-cyan-500/10"
-                          : "border-slate-800 bg-slate-900/60 hover:border-slate-700"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-xs font-semibold text-slate-100">{st.name[lang]}</span>
-                        {st.streisand_risk >= 0.5 && (
-                          <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] text-rose-300">
-                            {lang === "zh" ? "反弹高危" : "Rebound"}
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-                        {st.description[lang]}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
+            {currentScenario && (
+              <div className="rounded-xl border border-slate-800/90 bg-[#0c1222] p-4">
+                <h2 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-cyan-400">
+                  <ShieldCheck className="h-4 w-4" />
+                  {lang === "zh" ? "蓝方反事实预案注入" : "Blue Team Counterfactuals"}
+                </h2>
+                <div className="space-y-2">
+                  {currentScenario.strategies.map((st) => {
+                    const active = st.id === selectedStrategyId;
+                    return (
+                      <button
+                        key={st.id}
+                        onClick={() => {
+                          setSelectedStrategyId(st.id);
+                          runSimulation(currentScenario.id, st.id, triggerHour);
+                        }}
+                        className={`w-full rounded-lg border p-2.5 text-left transition ${
+                          active
+                            ? "border-cyan-400 bg-cyan-500/10"
+                            : "border-slate-800 bg-slate-900/60 hover:border-slate-700"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-xs font-semibold text-slate-100">{st.name[lang]}</span>
+                          {st.streisand_risk >= 0.5 && (
+                            <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] text-rose-300">
+                              {lang === "zh" ? "反弹高危" : "Rebound"}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+                          {st.description[lang]}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
 
-              <div className="mt-4 space-y-3 border-t border-slate-800 pt-4 text-xs">
-                <div>
-                  <div className="mb-1 flex justify-between text-slate-300">
-                    <span>{lang === "zh" ? "智能体规模 (Float32)" : "Agent Population"}</span>
-                    <span className="font-mono text-emerald-300">{populationSize.toLocaleString()}</span>
+                <div className="mt-4 space-y-3 border-t border-slate-800 pt-4 text-xs">
+                  <div>
+                    <div className="mb-1 flex justify-between text-slate-300">
+                      <span>{lang === "zh" ? "智能体规模 (Float32)" : "Agent Population"}</span>
+                      <span className="font-mono text-emerald-300">{populationSize.toLocaleString()}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={5000}
+                      max={100000}
+                      step={5000}
+                      value={populationSize}
+                      onChange={(e) => setPopulationSize(Number(e.target.value))}
+                      className="w-full accent-emerald-400"
+                    />
                   </div>
-                  <input
-                    type="range"
-                    min={5000}
-                    max={100000}
-                    step={5000}
-                    value={populationSize}
-                    onChange={(e) => setPopulationSize(Number(e.target.value))}
-                    className="w-full accent-emerald-400"
-                  />
-                </div>
-                <div>
-                  <div className="mb-1 flex justify-between text-slate-300">
-                    <span>{lang === "zh" ? "干预介入时间" : "Intervention Timing"}</span>
-                    <span className="font-mono text-cyan-300">T+{triggerHour}h</span>
+                  <div>
+                    <div className="mb-1 flex justify-between text-slate-300">
+                      <span>{lang === "zh" ? "干预介入时间" : "Intervention Timing"}</span>
+                      <span className="font-mono text-cyan-300">T+{triggerHour}h</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={2}
+                      max={24}
+                      step={2}
+                      value={triggerHour}
+                      onChange={(e) => setTriggerHour(Number(e.target.value))}
+                      className="w-full accent-cyan-400"
+                    />
                   </div>
-                  <input
-                    type="range"
-                    min={2}
-                    max={24}
-                    step={2}
-                    value={triggerHour}
-                    onChange={(e) => setTriggerHour(Number(e.target.value))}
-                    className="w-full accent-cyan-400"
-                  />
-                </div>
-                <div>
-                  <div className="mb-1 flex justify-between text-slate-300">
-                    <span>{lang === "zh" ? "红方 AI 水军强度" : "Red AI Swarm"}</span>
-                    <span className="font-mono text-rose-300">{swarmMultiplier.toFixed(1)}x</span>
+                  <div>
+                    <div className="mb-1 flex justify-between text-slate-300">
+                      <span>{lang === "zh" ? "红方 AI 水军强度" : "Red AI Swarm"}</span>
+                      <span className="font-mono text-rose-300">{swarmMultiplier.toFixed(1)}x</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.2}
+                      max={1.8}
+                      step={0.2}
+                      value={swarmMultiplier}
+                      onChange={(e) => setSwarmMultiplier(Number(e.target.value))}
+                      className="w-full accent-rose-500"
+                    />
                   </div>
-                  <input
-                    type="range"
-                    min={0.2}
-                    max={1.8}
-                    step={0.2}
-                    value={swarmMultiplier}
-                    onChange={(e) => setSwarmMultiplier(Number(e.target.value))}
-                    className="w-full accent-rose-500"
-                  />
-                </div>
-                <div>
-                  <div className="mb-1 flex justify-between text-slate-300">
-                    <span>{lang === "zh" ? "算法推荐流占比" : "For-You Weight"}</span>
-                    <span className="font-mono text-amber-300">{Math.round(forYouWeight * 100)}%</span>
+                  <div>
+                    <div className="mb-1 flex justify-between text-slate-300">
+                      <span>{lang === "zh" ? "算法推荐流占比" : "For-You Weight"}</span>
+                      <span className="font-mono text-amber-300">{Math.round(forYouWeight * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.2}
+                      max={0.95}
+                      step={0.05}
+                      value={forYouWeight}
+                      onChange={(e) => setForYouWeight(Number(e.target.value))}
+                      className="w-full accent-amber-400"
+                    />
                   </div>
-                  <input
-                    type="range"
-                    min={0.2}
-                    max={0.95}
-                    step={0.05}
-                    value={forYouWeight}
-                    onChange={(e) => setForYouWeight(Number(e.target.value))}
-                    className="w-full accent-amber-400"
-                  />
                 </div>
               </div>
-            </div>
+            )}
 
-            {/* DARPA SocialSim Backtest Scorecard */}
-            <div className="rounded-xl border border-slate-800/90 bg-[#0c1222] p-4">
-              <div className="mb-2 flex items-center justify-between">
-                <span className="flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
-                  <Database className="h-3.5 w-3.5" />
-                  {lang === "zh" ? "DARPA 对齐回测基准" : "DARPA Backtest Score"}
-                </span>
-                <span className="font-mono text-[10px] text-slate-500">v{DEMO_BENCHMARK.version}</span>
+            {benchmark && (
+              <div className="rounded-xl border border-slate-800/90 bg-[#0c1222] p-4">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
+                    <Database className="h-3.5 w-3.5" />
+                    {lang === "zh" ? "DARPA 对齐回测基准" : "DARPA Backtest Score"}
+                  </span>
+                  <span className="font-mono text-[10px] text-slate-500">v{benchmark.version}</span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-lg bg-slate-900/80 p-2">
+                    <div className="text-[10px] text-slate-400">EMD</div>
+                    <div className="font-mono text-xs font-bold text-emerald-300">{benchmark.avg_emd}</div>
+                  </div>
+                  <div className="rounded-lg bg-slate-900/80 p-2">
+                    <div className="text-[10px] text-slate-400">Pearson r</div>
+                    <div className="font-mono text-xs font-bold text-cyan-300">{benchmark.avg_pearson_r}</div>
+                  </div>
+                  <div className="rounded-lg bg-slate-900/80 p-2">
+                    <div className="text-[10px] text-slate-400">Brier</div>
+                    <div className="font-mono text-xs font-bold text-amber-300">{benchmark.avg_brier}</div>
+                  </div>
+                </div>
               </div>
-              <div className="grid grid-cols-3 gap-2 text-center">
-                <div className="rounded-lg bg-slate-900/80 p-2">
-                  <div className="text-[10px] text-slate-400">EMD</div>
-                  <div className="font-mono text-xs font-bold text-emerald-300">{DEMO_BENCHMARK.avg_emd}</div>
-                </div>
-                <div className="rounded-lg bg-slate-900/80 p-2">
-                  <div className="text-[10px] text-slate-400">Pearson r</div>
-                  <div className="font-mono text-xs font-bold text-cyan-300">{DEMO_BENCHMARK.avg_pearson_r}</div>
-                </div>
-                <div className="rounded-lg bg-slate-900/80 p-2">
-                  <div className="text-[10px] text-slate-400">Brier</div>
-                  <div className="font-mono text-xs font-bold text-amber-300">{DEMO_BENCHMARK.avg_brier}</div>
-                </div>
-              </div>
-            </div>
+            )}
           </section>
 
-          {/* Center Column: Telemetry + Animated Contagion Map + Interrogation + Fan Chart */}
+          {/* Center Column */}
           <section className="space-y-4 lg:col-span-6">
             {result && (
               <>
@@ -582,17 +647,13 @@ export default function HomePage() {
                   </div>
                 </div>
 
-                {/* Animated Contagion Map + Playback Scrubber */}
                 <div>
                   <ContagionMap
                     clusters={activeClusters}
                     streisandProb={result.summary.streisand_probability}
                     activeHour={activeTick * 2}
                     selectedClusterId={selectedCluster?.id || null}
-                    onSelectCluster={(c) => {
-                      setSelectedCluster(c);
-                      setInterrogateAns(null);
-                    }}
+                    onSelectCluster={handleSelectCluster}
                     lang={lang}
                   />
                   <div className="mt-2 flex items-center gap-3 rounded-lg border border-slate-800/80 bg-[#0c1222] px-3 py-2 text-xs">
@@ -621,7 +682,6 @@ export default function HomePage() {
                   </div>
                 </div>
 
-                {/* Interactive Agent Cluster Interrogation Drawer */}
                 {selectedCluster && (
                   <div className="rounded-xl border border-cyan-500/40 bg-cyan-950/20 p-4">
                     <div className="mb-2 flex items-center justify-between text-xs">
@@ -667,7 +727,6 @@ export default function HomePage() {
                   </div>
                 )}
 
-                {/* Monte Carlo Fan Chart */}
                 <div className="rounded-xl border border-slate-800/90 bg-[#0c1222] p-4">
                   <div className="mb-3 flex flex-wrap gap-1.5">
                     {(
@@ -702,9 +761,9 @@ export default function HomePage() {
             )}
           </section>
 
-          {/* Right Column: Comparison + GEO Top-K Citations + Watermarked Feed */}
+          {/* Right Column */}
           <section className="space-y-4 lg:col-span-3">
-            {comparison && (
+            {comparison && currentScenario && (
               <div className="rounded-xl border border-amber-500/35 bg-amber-950/15 p-4">
                 <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-amber-300">
                   <Sparkles className="h-4 w-4" />
@@ -746,7 +805,6 @@ export default function HomePage() {
               </div>
             )}
 
-            {/* GEO Top-K Cited Sources Inspector */}
             {result?.geo_sources && result.geo_sources.length > 0 && (
               <div className="rounded-xl border border-slate-800/90 bg-[#0c1222] p-4">
                 <h3 className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold text-amber-300">

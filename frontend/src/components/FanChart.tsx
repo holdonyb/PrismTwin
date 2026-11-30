@@ -42,7 +42,7 @@ const METRIC_META: Record<
   },
 };
 
-export function FanChart({ timeline, metric, triggerTick, lang }: FanChartProps) {
+export const FanChart = React.memo(function FanChart({ timeline, metric, triggerTick, lang }: FanChartProps) {
   if (!timeline.length) return null;
 
   const width = 640;
@@ -143,4 +143,4 @@ export function FanChart({ timeline, metric, triggerTick, lang }: FanChartProps)
       </svg>
     </div>
   );
-}
+});
