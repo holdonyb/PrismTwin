@@ -160,3 +160,29 @@ export interface BenchmarkSuiteReport {
   avg_pearson_r: number;
   avg_brier: number;
 }
+
+export interface DraftAnatomy {
+  evidence_score: number;
+  empathy_score: number;
+  streisand_risk_score: number;
+  geo_authority_score: number;
+  detected_cues: BilingualText[];
+}
+
+export interface CausalStep {
+  stage: string;
+  hour: number;
+  title: BilingualText;
+  detail: BilingualText;
+  impact: "positive" | "negative" | "neutral";
+}
+
+export interface CustomTestResult {
+  anatomy: DraftAnatomy;
+  custom_run: SimulationResult;
+  baseline_run: SimulationResult;
+  panic_delta_p90: number;
+  trust_delta_p50: number;
+  geo_delta_p50: number;
+  causal_chain: CausalStep[];
+}

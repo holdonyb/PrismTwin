@@ -7,6 +7,7 @@ type MetricKey = "panic" | "trust" | "geo_pollution_pct" | "viral_reach_pct";
 
 interface FanChartProps {
   timeline: TickEnsemblePoint[];
+  baselineTimeline?: TickEnsemblePoint[] | null;
   metric: MetricKey;
   triggerTick: number;
   activeTick: number;
@@ -54,6 +55,7 @@ const METRIC_META: Record<
 
 export const FanChart = React.memo(function FanChart({
   timeline,
+  baselineTimeline,
   metric,
   triggerTick,
   activeTick,
@@ -90,6 +92,12 @@ export const FanChart = React.memo(function FanChart({
   const medianPath = timeline
     .map((pt, i) => `${i === 0 ? "M" : "L"}${toX(i).toFixed(1)},${toY(getBand(pt).p50).toFixed(1)}`)
     .join(" ");
+  const baselinePath =
+    baselineTimeline && baselineTimeline.length === timeline.length
+      ? baselineTimeline
+          .map((pt, i) => `${i === 0 ? "M" : "L"}${toX(i).toFixed(1)},${toY(getBand(pt).p50).toFixed(1)}`)
+          .join(" ")
+      : null;
 
   const triggerX = toX(Math.min(triggerTick, maxIdx));
   const meta = METRIC_META[metric];
@@ -161,6 +169,17 @@ export const FanChart = React.memo(function FanChart({
         <text x={triggerX + 5} y={padT + 9} fontSize="10" fill="#22d3ee">
           {lang === "zh" ? `T+${triggerTick * 2}h 蓝方介入` : `T+${triggerTick * 2}h Blue Action`}
         </text>
+
+        {/* Optional Do-Nothing Baseline Ghost Curve */}
+        {baselinePath && (
+          <path
+            d={baselinePath}
+            fill="none"
+            stroke="rgba(148, 163, 184, 0.55)"
+            strokeWidth="1.6"
+            strokeDasharray="4 4"
+          />
+        )}
 
         {/* P10 - P90 Gradient Fan */}
         <polygon points={fanPolygon} fill={`url(#${gradId})`} />

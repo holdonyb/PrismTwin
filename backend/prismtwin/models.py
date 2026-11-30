@@ -217,3 +217,42 @@ class BenchmarkSuiteReport(BaseModel):
     avg_dtw: float
     avg_pearson_r: float
     avg_brier: float
+
+
+class DraftAnatomy(BaseModel):
+    evidence_score: int
+    empathy_score: int
+    streisand_risk_score: int
+    geo_authority_score: int
+    detected_cues: list[BilingualText]
+
+
+class CausalStep(BaseModel):
+    stage: str
+    hour: int
+    title: BilingualText
+    detail: BilingualText
+    impact: Literal["positive", "negative", "neutral"]
+
+
+class CustomTestRequest(BaseModel):
+    scenario_id: str = "ev_battery_swarm"
+    custom_crisis_text: str | None = Field(default=None, max_length=600)
+    custom_response_text: str = Field(min_length=4, max_length=800)
+    trigger_tick: int = Field(default=3, ge=0, le=23)
+    population_size: int = Field(default=10_000, ge=500, le=100_000)
+    ensemble_size: int = Field(default=12, ge=4, le=32)
+    ticks: int = Field(default=24, ge=8, le=48)
+    red_swarm_multiplier: float = Field(default=1.0, ge=0.0, le=2.0)
+    for_you_weight: float = Field(default=0.70, ge=0.0, le=1.0)
+    seed: int = 42
+
+
+class CustomTestResult(BaseModel):
+    anatomy: DraftAnatomy
+    custom_run: SimulationResult
+    baseline_run: SimulationResult
+    panic_delta_p90: float
+    trust_delta_p50: float
+    geo_delta_p50: float
+    causal_chain: list[CausalStep]

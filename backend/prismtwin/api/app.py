@@ -11,12 +11,15 @@ from fastapi.middleware.gzip import GZipMiddleware
 
 from prismtwin import __version__
 from prismtwin.engine.benchmark import run_benchmark_suite
+from prismtwin.engine.causal import run_custom_counterfactual_test
 from prismtwin.engine.simulator import compare_strategies, run_ensemble_simulation
 from prismtwin.llm.router import enrich_posts_with_byok, interrogate_agent_persona
 from prismtwin.models import (
     BenchmarkSuiteReport,
     CompareRequest,
     CompareResult,
+    CustomTestRequest,
+    CustomTestResult,
     InterrogateRequest,
     InterrogateResponse,
     ScenarioConfig,
@@ -143,6 +146,16 @@ def api_compare_strategies(req: CompareRequest, bg: BackgroundTasks) -> CompareR
 @app.post("/api/simulations/interrogate", response_model=InterrogateResponse)
 async def api_interrogate(req: InterrogateRequest) -> InterrogateResponse:
     return await interrogate_agent_persona(req)
+
+
+@app.post("/api/simulations/custom_test", response_model=CustomTestResult)
+def api_custom_test(req: CustomTestRequest, bg: BackgroundTasks) -> CustomTestResult:
+    try:
+        res = run_custom_counterfactual_test(req)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    bg.add_task(store.save_run, res.custom_run)
+    return res
 
 
 @app.get("/api/benchmarks", response_model=BenchmarkSuiteReport)

@@ -149,3 +149,35 @@ def test_fastapi_endpoints_interrogation_and_persistence() -> None:
     bench = client.get("/api/benchmarks")
     assert bench.status_code == 200
     assert len(bench.json()["cases"]) == 2
+
+    custom_good = client.post(
+        "/api/simulations/custom_test",
+        json={
+            "scenario_id": "ev_battery_swarm",
+            "custom_crisis_text": "网传新款耳机充电仓在机场起火，TikTok播放量暴涨",
+            "custom_response_text": "我们已在2小时内公开原始BMS电池日志并邀请第三方检测实验室直播拆解，同时发布官网Schema权威FAQ白皮书并向受影响用户提供无条件赔付。",
+            "trigger_tick": 3,
+            "population_size": 10000,
+            "ensemble_size": 8,
+        },
+    )
+    assert custom_good.status_code == 200
+    cg = custom_good.json()
+    assert cg["anatomy"]["evidence_score"] >= 60
+    assert cg["panic_delta_p90"] < 0
+    assert len(cg["causal_chain"]) == 4
+
+    custom_bad = client.post(
+        "/api/simulations/custom_test",
+        json={
+            "scenario_id": "ev_battery_swarm",
+            "custom_response_text": "已委托法务部向全部造谣者发律师函起诉，要求平台立即删帖封号并追究法律责任。",
+            "trigger_tick": 3,
+            "population_size": 10000,
+            "ensemble_size": 8,
+        },
+    )
+    assert custom_bad.status_code == 200
+    cb = custom_bad.json()
+    assert cb["anatomy"]["streisand_risk_score"] >= 60
+    assert cb["panic_delta_p90"] > cg["panic_delta_p90"] + 15.0
