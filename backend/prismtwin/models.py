@@ -1,4 +1,4 @@
-"""Core Pydantic models for PrismTwin simulations, scenarios, and API contracts."""
+"""Core Pydantic models for PrismTwin simulations, scenarios, interrogation, and benchmarks."""
 
 from __future__ import annotations
 
@@ -41,13 +41,13 @@ class ScenarioConfig(BaseModel):
     title: BilingualText
     subtitle: BilingualText
     seed_narrative: BilingualText
-    platform_mix: dict[str, float]  # e.g. {"for_you_video": 0.65, "social_feed": 0.25, "ai_search": 0.10}
+    platform_mix: dict[str, float]
     topic_vector: list[float] = Field(min_length=8, max_length=8)
     initial_panic: float = Field(ge=0.0, le=100.0)
     initial_trust: float = Field(ge=0.0, le=100.0)
     initial_geo_pollution: float = Field(ge=0.0, le=100.0)
     red_swarm_intensity: float = Field(default=0.65, ge=0.0, le=1.0)
-    population_marginals: dict[str, float]  # archetype shares summing to 1.0
+    population_marginals: dict[str, float]
     strategies: list[BlueStrategyOption]
 
 
@@ -75,7 +75,7 @@ class CompareRequest(BaseModel):
     scenario_id: str
     strategy_ids: list[str] = Field(min_length=2, max_length=4)
     trigger_tick: int | None = Field(default=None, ge=0, le=23)
-    population_size: int = Field(default=10_000, ge=500, le=50_000)
+    population_size: int = Field(default=10_000, ge=500, le=100_000)
     ensemble_size: int = Field(default=12, ge=4, le=32)
     ticks: int = Field(default=24, ge=8, le=48)
     red_swarm_multiplier: float = Field(default=1.0, ge=0.0, le=2.0)
@@ -107,7 +107,7 @@ class SyntheticPost(BaseModel):
     author_tier: Literal["tier1_kol", "tier2_expressive", "red_swarm", "blue_official", "platform_mod"]
     archetype: str
     channel: Literal["for_you_video", "social_feed", "ai_search_rag"]
-    stance: float  # -1.0 to +1.0
+    stance: float
     virality_score: float
     content: BilingualText
     synthetic_watermark: bool = True
@@ -119,10 +119,20 @@ class ClusterNodeTelemetry(BaseModel):
     label: BilingualText
     share_pct: float
     exposed_pct: float
-    avg_sentiment: float  # -1 to +1
+    avg_sentiment: float
     panic_pct: float
     x: float
     y: float
+
+
+class GEOSourceCitation(BaseModel):
+    doc_id: str
+    domain_name: str
+    source_type: str
+    authority: float
+    stance: float
+    rag_rank_score: float
+    title: BilingualText
 
 
 class SimulationSummary(BaseModel):
@@ -132,7 +142,7 @@ class SimulationSummary(BaseModel):
     final_geo_pollution_p50: float
     peak_viral_reach_p50: float
     streisand_probability: float
-    escalation_risk_score: float  # 0 to 100
+    escalation_risk_score: float
     llm_mode: Literal["deterministic_fast", "byok_hybrid"]
     estimated_cost_usd: float
     elapsed_ms: int
@@ -154,6 +164,8 @@ class SimulationResult(BaseModel):
     summary: SimulationSummary
     timeline: list[TickEnsemblePoint]
     clusters: list[ClusterNodeTelemetry]
+    cluster_frames: list[list[ClusterNodeTelemetry]] = Field(default_factory=list)
+    geo_sources: list[GEOSourceCitation] = Field(default_factory=list)
     sample_posts: list[SyntheticPost]
     assumptions: list[BilingualText]
 
@@ -164,3 +176,44 @@ class CompareResult(BaseModel):
     runs: list[SimulationResult]
     recommended_strategy_id: str
     recommendation_reason: BilingualText
+
+
+class InterrogateRequest(BaseModel):
+    run_id: str | None = None
+    scenario_id: str
+    strategy_id: str
+    archetype: str
+    question: str = Field(min_length=2, max_length=500)
+    avg_sentiment: float = 0.0
+    panic_pct: float = 0.0
+    streisand_probability: float = 0.0
+    byok: BYOKConfig | None = None
+
+
+class InterrogateResponse(BaseModel):
+    archetype: str
+    persona_label: BilingualText
+    answer: BilingualText
+    llm_mode: Literal["deterministic_fast", "byok_hybrid"]
+    synthetic_watermark: bool = True
+
+
+class BenchmarkCaseResult(BaseModel):
+    case_id: str
+    title: BilingualText
+    scenario_id: str
+    strategy_id: str
+    emd_reach: float
+    dtw_panic: float
+    pearson_r_panic: float
+    brier_escalation: float
+    p10_p90_coverage_pct: float
+
+
+class BenchmarkSuiteReport(BaseModel):
+    version: str
+    cases: list[BenchmarkCaseResult]
+    avg_emd: float
+    avg_dtw: float
+    avg_pearson_r: float
+    avg_brier: float

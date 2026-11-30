@@ -1,77 +1,173 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Activity,
   AlertTriangle,
   Bot,
+  Database,
   Globe,
+  KeyRound,
+  MessageSquare,
+  Pause,
   Play,
   Radar,
   Scale,
+  Search,
+  Send,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
+import { BYOKDrawer } from "@/components/BYOKDrawer";
 import { ContagionMap } from "@/components/ContagionMap";
 import { FanChart } from "@/components/FanChart";
+import demoPayload from "@/data/demoReplays.json";
 import {
+  BenchmarkSuiteReport,
+  BYOKConfig,
+  ClusterNodeTelemetry,
   CompareResult,
+  InterrogateResponse,
   Lang,
   ScenarioConfig,
   SimulationResult,
 } from "@/types/prismtwin";
 
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
+
+const DEMO_SCENARIOS = demoPayload.scenarios as ScenarioConfig[];
+const DEMO_COMPARISONS = demoPayload.comparisons as Record<string, CompareResult>;
+const DEMO_BENCHMARK = demoPayload.benchmark as BenchmarkSuiteReport;
 
 export default function HomePage() {
   const [lang, setLang] = useState<Lang>("zh");
-  const [scenarios, setScenarios] = useState<ScenarioConfig[]>([]);
-  const [selectedScenarioId, setSelectedScenarioId] = useState<string>("ev_battery_swarm");
-  const [selectedStrategyId, setSelectedStrategyId] = useState<string>("engineering_teardown");
+  const [backendOnline, setBackendOnline] = useState<boolean>(false);
+  const [scenarios, setScenarios] = useState<ScenarioConfig[]>(DEMO_SCENARIOS);
+  const [selectedScenarioId, setSelectedScenarioId] = useState<string>(DEMO_SCENARIOS[0].id);
+  const [selectedStrategyId, setSelectedStrategyId] = useState<string>(
+    DEMO_SCENARIOS[0].strategies[2]?.id || DEMO_SCENARIOS[0].strategies[0].id
+  );
+  const [populationSize, setPopulationSize] = useState<number>(10000);
   const [triggerHour, setTriggerHour] = useState<number>(6);
   const [swarmMultiplier, setSwarmMultiplier] = useState<number>(1.0);
   const [forYouWeight, setForYouWeight] = useState<number>(0.7);
   const [metric, setMetric] = useState<"panic" | "trust" | "geo_pollution_pct" | "viral_reach_pct">("panic");
 
-  const [result, setResult] = useState<SimulationResult | null>(null);
-  const [comparison, setComparison] = useState<CompareResult | null>(null);
+  const [result, setResult] = useState<SimulationResult | null>(
+    () =>
+      DEMO_COMPARISONS[DEMO_SCENARIOS[0].id]?.runs.find(
+        (r) => r.strategy_id === (DEMO_SCENARIOS[0].strategies[2]?.id || DEMO_SCENARIOS[0].strategies[0].id)
+      ) || DEMO_COMPARISONS[DEMO_SCENARIOS[0].id]?.runs[0] || null
+  );
+  const [comparison, setComparison] = useState<CompareResult | null>(
+    () => DEMO_COMPARISONS[DEMO_SCENARIOS[0].id] || null
+  );
+  const [activeTick, setActiveTick] = useState<number>(23);
+  const [playing, setPlaying] = useState<boolean>(false);
+
+  const [byokOpen, setByokOpen] = useState<boolean>(false);
+  const [byok, setByok] = useState<BYOKConfig>({
+    enabled: false,
+    base_url: "https://api.deepseek.com/v1",
+    api_key: "",
+    model: "deepseek-chat",
+  });
+
+  const [selectedCluster, setSelectedCluster] = useState<ClusterNodeTelemetry | null>(null);
+  const [interrogateQ, setInterrogateQ] = useState<string>("");
+  const [interrogateAns, setInterrogateAns] = useState<InterrogateResponse | null>(null);
+  const [interrogating, setInterrogating] = useState<boolean>(false);
+
   const [loading, setLoading] = useState<boolean>(false);
   const [comparing, setComparing] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
 
-  const currentScenario = scenarios.find((s) => s.id === selectedScenarioId) || null;
+  const currentScenario = useMemo(
+    () => scenarios.find((s) => s.id === selectedScenarioId) || DEMO_SCENARIOS[0],
+    [scenarios, selectedScenarioId]
+  );
 
+  // Load saved BYOK config from browser localStorage
   useEffect(() => {
-    fetch(`${API_BASE}/api/scenarios`)
+    try {
+      const saved = localStorage.getItem("prismtwin_byok");
+      if (saved) setByok(JSON.parse(saved));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const updateByok = (next: BYOKConfig) => {
+    setByok(next);
+    try {
+      localStorage.setItem("prismtwin_byok", JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
+
+  // Probe FastAPI backend; gracefully stay in Instant Demo Mode on static Vercel
+  useEffect(() => {
+    fetch(`${API_BASE}/api/health`)
       .then((res) => {
-        if (!res.ok) throw new Error("Failed to load scenarios");
+        if (!res.ok) throw new Error("offline");
         return res.json();
       })
-      .then((data: ScenarioConfig[]) => {
-        setScenarios(data);
-        if (data.length > 0) {
-          setSelectedScenarioId(data[0].id);
-          setSelectedStrategyId(data[0].strategies[2]?.id || data[0].strategies[0].id);
-          setTriggerHour((data[0].strategies[2]?.default_trigger_tick ?? 3) * 2);
-        }
+      .then(() => {
+        setBackendOnline(true);
+        return fetch(`${API_BASE}/api/scenarios`);
       })
-      .catch(() => {
-        setError(
-          "Backend API unreachable at " +
-            API_BASE +
-            ". Start FastAPI with `uvicorn prismtwin.api.app:app --port 8000`."
-        );
-      });
+      .then((res) => (res && res.ok ? res.json() : null))
+      .then((data: ScenarioConfig[] | null) => {
+        if (data && data.length > 0) setScenarios(data);
+      })
+      .catch(() => setBackendOnline(false));
   }, []);
+
+  // Animated timeline scrubber playback
+  useEffect(() => {
+    if (!playing || !result) return;
+    const maxTick = Math.max(result.ticks - 1, 1);
+    const id = window.setInterval(() => {
+      setActiveTick((prev) => {
+        if (prev >= maxTick) {
+          setPlaying(false);
+          return maxTick;
+        }
+        return prev + 1;
+      });
+    }, 320);
+    return () => window.clearInterval(id);
+  }, [playing, result]);
+
+  const activeClusters = useMemo(() => {
+    if (!result) return [];
+    if (result.cluster_frames && result.cluster_frames.length > 0) {
+      const idx = Math.min(activeTick, result.cluster_frames.length - 1);
+      return result.cluster_frames[idx];
+    }
+    return result.clusters;
+  }, [result, activeTick]);
 
   const runSimulation = async (
     scenarioId = selectedScenarioId,
     strategyId = selectedStrategyId,
     hour = triggerHour
   ) => {
+    setSelectedCluster(null);
+    setInterrogateAns(null);
+
+    if (!backendOnline) {
+      const demoRun =
+        DEMO_COMPARISONS[scenarioId]?.runs.find((r) => r.strategy_id === strategyId) ||
+        DEMO_COMPARISONS[scenarioId]?.runs[0];
+      if (demoRun) {
+        setResult(demoRun);
+        setActiveTick(demoRun.ticks - 1);
+      }
+      return;
+    }
+
     setLoading(true);
-    setError(null);
     try {
       const res = await fetch(`${API_BASE}/api/simulations/run`, {
         method: "POST",
@@ -80,28 +176,30 @@ export default function HomePage() {
           scenario_id: scenarioId,
           strategy_id: strategyId,
           trigger_tick: Math.round(hour / 2),
-          population_size: 10000,
+          population_size: populationSize,
           ensemble_size: 16,
           ticks: 24,
           red_swarm_multiplier: swarmMultiplier,
           for_you_weight: forYouWeight,
           seed: 42,
+          byok: byok.enabled && byok.api_key ? byok : null,
         }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data: SimulationResult = await res.json();
       setResult(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Simulation failed");
+      setActiveTick(data.ticks - 1);
     } finally {
       setLoading(false);
     }
   };
 
   const runComparison = async () => {
-    if (!currentScenario) return;
+    if (!backendOnline) {
+      setComparison(DEMO_COMPARISONS[currentScenario.id] || null);
+      return;
+    }
     setComparing(true);
-    setError(null);
     try {
       const res = await fetch(`${API_BASE}/api/simulations/compare`, {
         method: "POST",
@@ -110,7 +208,7 @@ export default function HomePage() {
           scenario_id: currentScenario.id,
           strategy_ids: currentScenario.strategies.map((s) => s.id),
           trigger_tick: Math.round(triggerHour / 2),
-          population_size: 10000,
+          population_size: populationSize,
           ensemble_size: 12,
           ticks: 24,
           red_swarm_multiplier: swarmMultiplier,
@@ -120,19 +218,56 @@ export default function HomePage() {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data: CompareResult = await res.json();
       setComparison(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Comparison failed");
     } finally {
       setComparing(false);
     }
   };
 
-  useEffect(() => {
-    if (scenarios.length > 0 && selectedScenarioId && selectedStrategyId && !result) {
-      runSimulation(selectedScenarioId, selectedStrategyId, triggerHour);
+  const handleInterrogate = async () => {
+    if (!selectedCluster || !result) return;
+    const question =
+      interrogateQ.trim() ||
+      (lang === "zh"
+        ? "为什么你们这个群体在这个节点出现了当前的情绪变化？"
+        : "Why did your audience cluster react this way to the Blue Team action?");
+    setInterrogating(true);
+    try {
+      if (backendOnline) {
+        const res = await fetch(`${API_BASE}/api/simulations/interrogate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            run_id: result.run_id,
+            scenario_id: result.scenario_id,
+            strategy_id: result.strategy_id,
+            archetype: selectedCluster.id,
+            question,
+            avg_sentiment: selectedCluster.avg_sentiment,
+            panic_pct: selectedCluster.panic_pct,
+            streisand_probability: result.summary.streisand_probability,
+            byok: byok.enabled && byok.api_key ? byok : null,
+          }),
+        });
+        if (res.ok) {
+          setInterrogateAns(await res.json());
+          return;
+        }
+      }
+      // Instant deterministic fallback in static demo mode
+      setInterrogateAns({
+        archetype: selectedCluster.id,
+        persona_label: selectedCluster.label,
+        llm_mode: "deterministic_fast",
+        synthetic_watermark: true,
+        answer: {
+          en: `Representative of ${selectedCluster.label.en} (panic ${selectedCluster.panic_pct}%, sentiment ${selectedCluster.avg_sentiment}): Algorithmic exposure velocity and perceived comment consensus drove our stance shift. Connect the local/cloud API + BYOK key for free-form LLM interviews.`,
+          zh: `「${selectedCluster.label.zh}」代表反馈（恐慌率 ${selectedCluster.panic_pct}%，情绪均值 ${selectedCluster.avg_sentiment}）：推荐流高频推送与评论区共识决定了本群体的态度转向。连接后端 API 并配置 BYOK Key 可解锁自由大模型深度追问。`,
+        },
+      });
+    } finally {
+      setInterrogating(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scenarios]);
+  };
 
   const handleScenarioChange = (id: string) => {
     const sc = scenarios.find((s) => s.id === id);
@@ -141,12 +276,21 @@ export default function HomePage() {
     const defaultStrat = sc.strategies[2] || sc.strategies[0];
     setSelectedStrategyId(defaultStrat.id);
     setTriggerHour(defaultStrat.default_trigger_tick * 2);
-    setComparison(null);
+    setComparison(DEMO_COMPARISONS[id] || null);
+    setPlaying(false);
     runSimulation(id, defaultStrat.id, defaultStrat.default_trigger_tick * 2);
   };
 
   return (
     <div className="min-h-screen bg-[#060913] text-slate-100">
+      <BYOKDrawer
+        open={byokOpen}
+        onClose={() => setByokOpen(false)}
+        config={byok}
+        onChange={updateByok}
+        lang={lang}
+      />
+
       {/* Top Tactical Command Bar */}
       <header className="sticky top-0 z-20 border-b border-slate-800/80 bg-[#060913]/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
@@ -158,34 +302,60 @@ export default function HomePage() {
               <div className="flex items-center gap-2">
                 <h1 className="text-base font-bold tracking-tight text-white">PrismTwin</h1>
                 <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-cyan-300">
-                  v0.1 OSS
+                  v0.2 Open-Core
+                </span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                    backendOnline
+                      ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
+                      : "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30"
+                  }`}
+                >
+                  {backendOnline
+                    ? lang === "zh"
+                      ? "实时引擎已连接"
+                      : "Live Engine Connected"
+                    : lang === "zh"
+                    ? "零后端秒开演示模式"
+                    : "Instant Demo Mode"}
                 </span>
               </div>
               <p className="text-xs text-slate-400">
                 {lang === "zh"
-                  ? "开源反事实叙事风洞 · 10,000 分层智能体蒙特卡洛沙盘"
-                  : "Open-Core Counterfactual Narrative Wind Tunnel · 10k Tiered Ensemble"}
+                  ? "超大规模多智能体反事实叙事风洞 · 支持 10k–100k 分层个体推演与 GEO 污染追踪"
+                  : "Massive Multi-Agent Counterfactual Narrative Wind Tunnel · 10k–100k Agents & GEO Tracking"}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => setByokOpen(true)}
+              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                byok.enabled && byok.api_key
+                  ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-300"
+                  : "border-slate-700 bg-slate-900 text-slate-300 hover:border-cyan-500/50"
+              }`}
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              {byok.enabled && byok.api_key ? "BYOK ON" : "BYOK LLM"}
+            </button>
             <button
               onClick={() => setLang(lang === "zh" ? "en" : "zh")}
-              className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-500/50"
+              className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-500/50"
             >
               <Globe className="h-3.5 w-3.5 text-cyan-400" />
               {lang === "zh" ? "EN / 中文" : "中文 / EN"}
             </button>
             <button
               onClick={runComparison}
-              disabled={comparing || !currentScenario}
+              disabled={comparing}
               className="flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-500/20 disabled:opacity-50"
             >
               <Scale className="h-3.5 w-3.5" />
               {comparing
                 ? lang === "zh"
-                  ? "全策略对撞中..."
+                  ? "对撞中..."
                   : "Comparing..."
                 : lang === "zh"
                 ? "4策略平行对撞"
@@ -193,7 +363,7 @@ export default function HomePage() {
             </button>
             <button
               onClick={() => runSimulation()}
-              disabled={loading || !currentScenario}
+              disabled={loading}
               className="flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
@@ -210,12 +380,6 @@ export default function HomePage() {
       </header>
 
       <main className="mx-auto max-w-7xl px-4 py-5">
-        {error && (
-          <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-950/40 px-4 py-3 text-xs text-rose-200">
-            {error}
-          </div>
-        )}
-
         {/* Scenario Switcher Tabs */}
         <div className="mb-5 grid grid-cols-1 gap-3 md:grid-cols-3">
           {scenarios.map((sc) => {
@@ -244,103 +408,136 @@ export default function HomePage() {
 
         {/* Main 3-Column War Room */}
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          {/* Left Column: Blue Team Controls & Sliders */}
+          {/* Left Column: Blue Team Controls + DARPA Backtest Scorecard */}
           <section className="space-y-4 lg:col-span-3">
-            {currentScenario && (
-              <div className="rounded-xl border border-slate-800/90 bg-[#0c1222] p-4">
-                <h2 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-cyan-400">
-                  <ShieldCheck className="h-4 w-4" />
-                  {lang === "zh" ? "蓝方反事实预案注入" : "Blue Team Counterfactuals"}
-                </h2>
-                <div className="space-y-2">
-                  {currentScenario.strategies.map((st) => {
-                    const active = st.id === selectedStrategyId;
-                    return (
-                      <button
-                        key={st.id}
-                        onClick={() => {
-                          setSelectedStrategyId(st.id);
-                          runSimulation(currentScenario.id, st.id, triggerHour);
-                        }}
-                        className={`w-full rounded-lg border p-2.5 text-left transition ${
-                          active
-                            ? "border-cyan-400 bg-cyan-500/10"
-                            : "border-slate-800 bg-slate-900/60 hover:border-slate-700"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="text-xs font-semibold text-slate-100">
-                            {st.name[lang]}
+            <div className="rounded-xl border border-slate-800/90 bg-[#0c1222] p-4">
+              <h2 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-cyan-400">
+                <ShieldCheck className="h-4 w-4" />
+                {lang === "zh" ? "蓝方反事实预案注入" : "Blue Team Counterfactuals"}
+              </h2>
+              <div className="space-y-2">
+                {currentScenario.strategies.map((st) => {
+                  const active = st.id === selectedStrategyId;
+                  return (
+                    <button
+                      key={st.id}
+                      onClick={() => {
+                        setSelectedStrategyId(st.id);
+                        runSimulation(currentScenario.id, st.id, triggerHour);
+                      }}
+                      className={`w-full rounded-lg border p-2.5 text-left transition ${
+                        active
+                          ? "border-cyan-400 bg-cyan-500/10"
+                          : "border-slate-800 bg-slate-900/60 hover:border-slate-700"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-semibold text-slate-100">{st.name[lang]}</span>
+                        {st.streisand_risk >= 0.5 && (
+                          <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] text-rose-300">
+                            {lang === "zh" ? "反弹高危" : "Rebound"}
                           </span>
-                          {st.streisand_risk >= 0.5 && (
-                            <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] text-rose-300">
-                              {lang === "zh" ? "反弹高危" : "Rebound"}
-                            </span>
-                          )}
-                        </div>
-                        <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-                          {st.description[lang]}
-                        </p>
-                      </button>
-                    );
-                  })}
+                        )}
+                      </div>
+                      <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+                        {st.description[lang]}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-4 space-y-3 border-t border-slate-800 pt-4 text-xs">
+                <div>
+                  <div className="mb-1 flex justify-between text-slate-300">
+                    <span>{lang === "zh" ? "智能体规模 (Float32)" : "Agent Population"}</span>
+                    <span className="font-mono text-emerald-300">{populationSize.toLocaleString()}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={5000}
+                    max={100000}
+                    step={5000}
+                    value={populationSize}
+                    onChange={(e) => setPopulationSize(Number(e.target.value))}
+                    className="w-full accent-emerald-400"
+                  />
                 </div>
-
-                {/* Wind Tunnel Parameters */}
-                <div className="mt-4 space-y-3 border-t border-slate-800 pt-4 text-xs">
-                  <div>
-                    <div className="mb-1 flex justify-between text-slate-300">
-                      <span>{lang === "zh" ? "干预介入时间" : "Intervention Timing"}</span>
-                      <span className="font-mono text-cyan-300">T+{triggerHour}h</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={2}
-                      max={24}
-                      step={2}
-                      value={triggerHour}
-                      onChange={(e) => setTriggerHour(Number(e.target.value))}
-                      className="w-full accent-cyan-400"
-                    />
+                <div>
+                  <div className="mb-1 flex justify-between text-slate-300">
+                    <span>{lang === "zh" ? "干预介入时间" : "Intervention Timing"}</span>
+                    <span className="font-mono text-cyan-300">T+{triggerHour}h</span>
                   </div>
-
-                  <div>
-                    <div className="mb-1 flex justify-between text-slate-300">
-                      <span>{lang === "zh" ? "红方 AI 水军强度" : "Red AI Swarm Intensity"}</span>
-                      <span className="font-mono text-rose-300">{swarmMultiplier.toFixed(1)}x</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.2}
-                      max={1.8}
-                      step={0.2}
-                      value={swarmMultiplier}
-                      onChange={(e) => setSwarmMultiplier(Number(e.target.value))}
-                      className="w-full accent-rose-500"
-                    />
+                  <input
+                    type="range"
+                    min={2}
+                    max={24}
+                    step={2}
+                    value={triggerHour}
+                    onChange={(e) => setTriggerHour(Number(e.target.value))}
+                    className="w-full accent-cyan-400"
+                  />
+                </div>
+                <div>
+                  <div className="mb-1 flex justify-between text-slate-300">
+                    <span>{lang === "zh" ? "红方 AI 水军强度" : "Red AI Swarm"}</span>
+                    <span className="font-mono text-rose-300">{swarmMultiplier.toFixed(1)}x</span>
                   </div>
-
-                  <div>
-                    <div className="mb-1 flex justify-between text-slate-300">
-                      <span>{lang === "zh" ? "算法推荐流占比 (For-You)" : "For-You Feed Weight"}</span>
-                      <span className="font-mono text-amber-300">{Math.round(forYouWeight * 100)}%</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.2}
-                      max={0.95}
-                      step={0.05}
-                      value={forYouWeight}
-                      onChange={(e) => setForYouWeight(Number(e.target.value))}
-                      className="w-full accent-amber-400"
-                    />
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={1.8}
+                    step={0.2}
+                    value={swarmMultiplier}
+                    onChange={(e) => setSwarmMultiplier(Number(e.target.value))}
+                    className="w-full accent-rose-500"
+                  />
+                </div>
+                <div>
+                  <div className="mb-1 flex justify-between text-slate-300">
+                    <span>{lang === "zh" ? "算法推荐流占比" : "For-You Weight"}</span>
+                    <span className="font-mono text-amber-300">{Math.round(forYouWeight * 100)}%</span>
                   </div>
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={0.95}
+                    step={0.05}
+                    value={forYouWeight}
+                    onChange={(e) => setForYouWeight(Number(e.target.value))}
+                    className="w-full accent-amber-400"
+                  />
                 </div>
               </div>
-            )}
+            </div>
+
+            {/* DARPA SocialSim Backtest Scorecard */}
+            <div className="rounded-xl border border-slate-800/90 bg-[#0c1222] p-4">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
+                  <Database className="h-3.5 w-3.5" />
+                  {lang === "zh" ? "DARPA 对齐回测基准" : "DARPA Backtest Score"}
+                </span>
+                <span className="font-mono text-[10px] text-slate-500">v{DEMO_BENCHMARK.version}</span>
+              </div>
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-lg bg-slate-900/80 p-2">
+                  <div className="text-[10px] text-slate-400">EMD</div>
+                  <div className="font-mono text-xs font-bold text-emerald-300">{DEMO_BENCHMARK.avg_emd}</div>
+                </div>
+                <div className="rounded-lg bg-slate-900/80 p-2">
+                  <div className="text-[10px] text-slate-400">Pearson r</div>
+                  <div className="font-mono text-xs font-bold text-cyan-300">{DEMO_BENCHMARK.avg_pearson_r}</div>
+                </div>
+                <div className="rounded-lg bg-slate-900/80 p-2">
+                  <div className="text-[10px] text-slate-400">Brier</div>
+                  <div className="font-mono text-xs font-bold text-amber-300">{DEMO_BENCHMARK.avg_brier}</div>
+                </div>
+              </div>
+            </div>
           </section>
 
-          {/* Center Column: Telemetry KPIs + Contagion Map + Fan Chart */}
+          {/* Center Column: Telemetry + Animated Contagion Map + Interrogation + Fan Chart */}
           <section className="space-y-4 lg:col-span-6">
             {result && (
               <>
@@ -352,9 +549,7 @@ export default function HomePage() {
                     <div className="mt-1 text-xl font-bold text-rose-400">
                       {result.summary.peak_panic_p90}%
                     </div>
-                    <div className="text-[10px] text-slate-500">
-                      P50: {result.summary.peak_panic_p50}%
-                    </div>
+                    <div className="text-[10px] text-slate-500">P50: {result.summary.peak_panic_p50}%</div>
                   </div>
                   <div className="rounded-xl border border-slate-800/90 bg-[#0c1222] p-3">
                     <div className="text-[11px] text-slate-400">
@@ -382,17 +577,97 @@ export default function HomePage() {
                       {result.summary.escalation_risk_score}
                     </div>
                     <div className="text-[10px] text-slate-500">
-                      {result.ensemble_size} worlds · {result.summary.elapsed_ms}ms
+                      {result.population_size.toLocaleString()} · {result.summary.elapsed_ms}ms
                     </div>
                   </div>
                 </div>
 
-                <ContagionMap
-                  clusters={result.clusters}
-                  streisandProb={result.summary.streisand_probability}
-                  lang={lang}
-                />
+                {/* Animated Contagion Map + Playback Scrubber */}
+                <div>
+                  <ContagionMap
+                    clusters={activeClusters}
+                    streisandProb={result.summary.streisand_probability}
+                    activeHour={activeTick * 2}
+                    selectedClusterId={selectedCluster?.id || null}
+                    onSelectCluster={(c) => {
+                      setSelectedCluster(c);
+                      setInterrogateAns(null);
+                    }}
+                    lang={lang}
+                  />
+                  <div className="mt-2 flex items-center gap-3 rounded-lg border border-slate-800/80 bg-[#0c1222] px-3 py-2 text-xs">
+                    <button
+                      onClick={() => {
+                        if (activeTick >= result.ticks - 1) setActiveTick(0);
+                        setPlaying(!playing);
+                      }}
+                      className="flex items-center gap-1 rounded bg-cyan-500/20 px-2.5 py-1 font-medium text-cyan-300 hover:bg-cyan-500/30"
+                    >
+                      {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                      {playing ? (lang === "zh" ? "暂停" : "Pause") : lang === "zh" ? "回放演化" : "Replay"}
+                    </button>
+                    <input
+                      type="range"
+                      min={0}
+                      max={Math.max(result.ticks - 1, 1)}
+                      value={activeTick}
+                      onChange={(e) => {
+                        setPlaying(false);
+                        setActiveTick(Number(e.target.value));
+                      }}
+                      className="flex-1 accent-cyan-400"
+                    />
+                    <span className="w-14 text-right font-mono text-cyan-300">T+{activeTick * 2}h</span>
+                  </div>
+                </div>
 
+                {/* Interactive Agent Cluster Interrogation Drawer */}
+                {selectedCluster && (
+                  <div className="rounded-xl border border-cyan-500/40 bg-cyan-950/20 p-4">
+                    <div className="mb-2 flex items-center justify-between text-xs">
+                      <span className="flex items-center gap-1.5 font-semibold text-cyan-300">
+                        <MessageSquare className="h-4 w-4" />
+                        {lang === "zh"
+                          ? `深度追问群体：${selectedCluster.label.zh}`
+                          : `Interrogate Cluster: ${selectedCluster.label.en}`}
+                      </span>
+                      <span className="font-mono text-[11px] text-slate-400">
+                        Panic {selectedCluster.panic_pct}% · Sent {selectedCluster.avg_sentiment}
+                      </span>
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={interrogateQ}
+                        onChange={(e) => setInterrogateQ(e.target.value)}
+                        placeholder={
+                          lang === "zh"
+                            ? "例如：官方发声明后为什么你们还是决定观望/退单？"
+                            : "e.g., Why did your group keep amplifying after the official statement?"
+                        }
+                        className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 focus:border-cyan-400 focus:outline-none"
+                      />
+                      <button
+                        onClick={handleInterrogate}
+                        disabled={interrogating}
+                        className="flex items-center gap-1 rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                        {interrogating ? "..." : lang === "zh" ? "追问" : "Ask"}
+                      </button>
+                    </div>
+                    {interrogateAns && (
+                      <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950/80 p-3 text-xs leading-relaxed text-slate-200">
+                        {interrogateAns.answer[lang]}
+                        <div className="mt-1.5 text-[10px] text-slate-500">
+                          {interrogateAns.llm_mode} · GB-45438-2025/C2PA-SIM
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Monte Carlo Fan Chart */}
                 <div className="rounded-xl border border-slate-800/90 bg-[#0c1222] p-4">
                   <div className="mb-3 flex flex-wrap gap-1.5">
                     {(
@@ -427,9 +702,9 @@ export default function HomePage() {
             )}
           </section>
 
-          {/* Right Column: Comparison Leaderboard + Watermarked Synthetic Feed */}
+          {/* Right Column: Comparison + GEO Top-K Citations + Watermarked Feed */}
           <section className="space-y-4 lg:col-span-3">
-            {comparison && currentScenario && (
+            {comparison && (
               <div className="rounded-xl border border-amber-500/35 bg-amber-950/15 p-4">
                 <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-amber-300">
                   <Sparkles className="h-4 w-4" />
@@ -445,12 +720,17 @@ export default function HomePage() {
                       const st = currentScenario.strategies.find((s) => s.id === r.strategy_id);
                       const isBest = r.strategy_id === comparison.recommended_strategy_id;
                       return (
-                        <div
+                        <button
                           key={r.run_id}
-                          className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs ${
+                          onClick={() => {
+                            setSelectedStrategyId(r.strategy_id);
+                            setResult(r);
+                            setActiveTick(r.ticks - 1);
+                          }}
+                          className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs ${
                             isBest
                               ? "bg-emerald-500/15 ring-1 ring-emerald-500/40"
-                              : "bg-slate-900/70"
+                              : "bg-slate-900/70 hover:bg-slate-800/80"
                           }`}
                         >
                           <span className="truncate pr-2 font-medium text-slate-200">
@@ -459,9 +739,43 @@ export default function HomePage() {
                           <span className="font-mono text-[11px] text-slate-300">
                             {r.summary.escalation_risk_score}
                           </span>
-                        </div>
+                        </button>
                       );
                     })}
+                </div>
+              </div>
+            )}
+
+            {/* GEO Top-K Cited Sources Inspector */}
+            {result?.geo_sources && result.geo_sources.length > 0 && (
+              <div className="rounded-xl border border-slate-800/90 bg-[#0c1222] p-4">
+                <h3 className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+                  <Search className="h-3.5 w-3.5" />
+                  {lang === "zh" ? "AI 搜索 Top-K 引用信源" : "AI-Search Top-K RAG Sources"}
+                </h3>
+                <div className="space-y-2">
+                  {result.geo_sources.map((src) => (
+                    <div
+                      key={src.doc_id}
+                      className="rounded-lg border border-slate-800/80 bg-slate-950/60 p-2 text-[11px]"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="truncate font-mono text-[10px] text-slate-400">
+                          {src.domain_name}
+                        </span>
+                        <span
+                          className={`rounded px-1 py-0.5 font-mono text-[9px] ${
+                            src.stance < 0
+                              ? "bg-rose-500/15 text-rose-300"
+                              : "bg-emerald-500/15 text-emerald-300"
+                          }`}
+                        >
+                          {src.stance < 0 ? "RISK" : "SAFE"} {src.authority}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-slate-300">{src.title[lang]}</p>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
@@ -473,7 +787,7 @@ export default function HomePage() {
                     <Activity className="h-4 w-4 text-cyan-400" />
                     {lang === "zh" ? "沙盒演进情报流" : "Synthetic Discourse Feed"}
                   </h3>
-                  <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-mono text-slate-400">
+                  <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[9px] text-slate-400">
                     GB-45438-SIM
                   </span>
                 </div>
@@ -496,12 +810,6 @@ export default function HomePage() {
                       <p className="text-[11px] leading-relaxed text-slate-300">
                         {post.content[lang]}
                       </p>
-                      <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-500">
-                        <span>{post.channel}</span>
-                        <span className="text-amber-400/80">
-                          {lang === "zh" ? "合成推演水印" : "SYNTHETIC SIM"}
-                        </span>
-                      </div>
                     </div>
                   ))}
                 </div>

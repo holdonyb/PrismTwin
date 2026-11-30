@@ -5,6 +5,13 @@ export interface BilingualText {
   zh: string;
 }
 
+export interface BYOKConfig {
+  enabled: boolean;
+  base_url: string;
+  api_key: string;
+  model: string;
+}
+
 export interface BlueStrategyOption {
   id: string;
   name: BilingualText;
@@ -75,6 +82,16 @@ export interface ClusterNodeTelemetry {
   y: number;
 }
 
+export interface GEOSourceCitation {
+  doc_id: string;
+  domain_name: string;
+  source_type: string;
+  authority: number;
+  stance: number;
+  rag_rank_score: number;
+  title: BilingualText;
+}
+
 export interface SimulationSummary {
   peak_panic_p50: number;
   peak_panic_p90: number;
@@ -101,6 +118,8 @@ export interface SimulationResult {
   summary: SimulationSummary;
   timeline: TickEnsemblePoint[];
   clusters: ClusterNodeTelemetry[];
+  cluster_frames?: ClusterNodeTelemetry[][];
+  geo_sources?: GEOSourceCitation[];
   sample_posts: SyntheticPost[];
   assumptions: BilingualText[];
 }
@@ -111,4 +130,33 @@ export interface CompareResult {
   runs: SimulationResult[];
   recommended_strategy_id: string;
   recommendation_reason: BilingualText;
+}
+
+export interface InterrogateResponse {
+  archetype: string;
+  persona_label: BilingualText;
+  answer: BilingualText;
+  llm_mode: "deterministic_fast" | "byok_hybrid";
+  synthetic_watermark: boolean;
+}
+
+export interface BenchmarkCaseResult {
+  case_id: string;
+  title: BilingualText;
+  scenario_id: string;
+  strategy_id: string;
+  emd_reach: number;
+  dtw_panic: number;
+  pearson_r_panic: number;
+  brier_escalation: number;
+  p10_p90_coverage_pct: number;
+}
+
+export interface BenchmarkSuiteReport {
+  version: string;
+  cases: BenchmarkCaseResult[];
+  avg_emd: number;
+  avg_dtw: number;
+  avg_pearson_r: number;
+  avg_brier: number;
 }

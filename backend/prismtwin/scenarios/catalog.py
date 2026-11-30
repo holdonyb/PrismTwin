@@ -293,3 +293,8 @@ def get_scenario(scenario_id: str) -> ScenarioConfig:
     if scenario_id not in SCENARIOS:
         raise KeyError(f"Unknown scenario_id: {scenario_id}")
     return SCENARIOS[scenario_id]
+
+
+def register_custom_scenario(scenario: ScenarioConfig) -> ScenarioConfig:
+    SCENARIOS[scenario.id] = scenario
+    return scenario
