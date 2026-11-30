@@ -59,6 +59,7 @@ export const SwarmCanvas = React.memo(function SwarmCanvas({
   lang,
 }: SwarmCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const sizeRef = useRef({ w: 680, h: 370 });
   const clustersRef = useRef(clusters);
   const selectedRef = useRef(selectedClusterId);
   const activeTickRef = useRef(activeTick);
@@ -75,220 +76,212 @@ export const SwarmCanvas = React.memo(function SwarmCanvas({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d", { alpha: true });
     if (!ctx) return;
 
-    // Seed 540 orbiting agent particles distributed across the 6 gravity wells
-    const particles: Particle[] = [];
-    for (let i = 0; i < 540; i++) {
-      particles.push({
-        clusterIdx: i % 6,
-        angle: (i * 2.39996) % (Math.PI * 2),
-        radiusFrac: 0.35 + ((i * 17) % 100) / 100 * 1.15,
-        speed: (0.004 + ((i * 13) % 10) * 0.0008) * (i % 2 === 0 ? 1 : -1),
-        size: 1.0 + ((i * 7) % 3) * 0.55,
-        phase: (i * 0.37) % (Math.PI * 2),
-      });
-    }
+    // 480 lightweight zero-allocation swarm particles
+    const particles: Particle[] = Array.from({ length: 480 }, (_, i) => ({
+      clusterIdx: i % 6,
+      angle: (i * 2.39996) % (Math.PI * 2),
+      radiusFrac: 0.35 + (((i * 17) % 100) / 100) * 1.15,
+      speed: (0.0038 + ((i * 13) % 10) * 0.0007) * (i % 2 === 0 ? 1 : -1),
+      size: 1.0 + ((i * 7) % 3) * 0.5,
+      phase: (i * 0.37) % (Math.PI * 2),
+    }));
 
-    const pulses: SignalPulse[] = [];
-    for (let i = 0; i < 28; i++) {
-      pulses.push({
-        edgeIdx: i % EDGES.length,
-        progress: (i * 0.13) % 1,
-        speed: 0.0055 + (i % 5) * 0.0018,
-        isThreat: i % 3 !== 0,
-      });
-    }
+    const pulses: SignalPulse[] = Array.from({ length: 24 }, (_, i) => ({
+      edgeIdx: i % EDGES.length,
+      progress: (i * 0.13) % 1,
+      speed: 0.0055 + (i % 5) * 0.0016,
+      isThreat: i % 3 !== 0,
+    }));
 
     let rafId = 0;
     let frame = 0;
+    let isVisible = true;
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      sizeRef.current = { w: rect.width, h: rect.height };
       canvas.width = Math.max(1, Math.floor(rect.width * dpr));
       canvas.height = Math.max(1, Math.floor(rect.height * dpr));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
 
+    const onVisibility = () => {
+      isVisible = !document.hidden;
+    };
+
     resize();
     window.addEventListener("resize", resize);
+    document.addEventListener("visibilitychange", onVisibility);
 
     const draw = () => {
+      rafId = requestAnimationFrame(draw);
+      if (!isVisible) return;
+
       frame += 1;
-      const rect = canvas.getBoundingClientRect();
-      const w = rect.width;
-      const h = rect.height;
+      const { w, h } = sizeRef.current;
       ctx.clearRect(0, 0, w, h);
 
-      // Subtle architectural coordinate grid & concentric telemetry rings
-      ctx.save();
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.032)";
+      // Architectural wind-tunnel grid & polar telemetry arcs (zero per-frame allocation)
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.028)";
       ctx.lineWidth = 1;
-      const gridStep = 44;
-      for (let gx = gridStep; gx < w; gx += gridStep) {
-        ctx.beginPath();
+      ctx.beginPath();
+      for (let gx = 48; gx < w; gx += 48) {
         ctx.moveTo(gx, 0);
         ctx.lineTo(gx, h);
-        ctx.stroke();
       }
-      for (let gy = gridStep; gy < h; gy += gridStep) {
-        ctx.beginPath();
+      for (let gy = 48; gy < h; gy += 48) {
         ctx.moveTo(0, gy);
         ctx.lineTo(w, gy);
-        ctx.stroke();
       }
+      ctx.stroke();
 
       const cx = w * 0.5;
       const cy = h * 0.52;
-      for (const rFrac of [0.22, 0.38, 0.54]) {
+      const minDim = Math.min(w, h);
+      ctx.strokeStyle = "rgba(34, 211, 238, 0.05)";
+      ctx.setLineDash([3, 6]);
+      for (const rFrac of [0.24, 0.42, 0.58]) {
         ctx.beginPath();
-        ctx.arc(cx, cy, Math.min(w, h) * rFrac, 0, Math.PI * 2);
-        ctx.strokeStyle = "rgba(34, 211, 238, 0.055)";
-        ctx.setLineDash([3, 6]);
+        ctx.arc(cx, cy, minDim * rFrac, 0, Math.PI * 2);
         ctx.stroke();
       }
       ctx.setLineDash([]);
-      ctx.restore();
 
       const curClusters = clustersRef.current;
-      if (!curClusters.length) {
-        rafId = requestAnimationFrame(draw);
-        return;
-      }
+      if (!curClusters.length) return;
 
-      // Map cluster logical coords (0..100) cleanly inside canvas with safe padding
-      const posMap = new Map<string, { x: number; y: number; r: number; c: ClusterNodeTelemetry; col: ReturnType<typeof getClusterColor> }>();
-      const minDim = Math.min(w, h);
-      curClusters.forEach((c) => {
+      const posMap = new Map<
+        string,
+        { x: number; y: number; r: number; c: ClusterNodeTelemetry; col: ReturnType<typeof getClusterColor> }
+      >();
+      for (let i = 0; i < curClusters.length; i++) {
+        const c = curClusters[i];
         const px = w * (0.12 + (c.x / 100) * 0.76);
         const py = h * (0.14 + (c.y / 100) * 0.72);
-        const radius = Math.max(22, Math.min(44, minDim * 0.055 + c.share_pct * 0.45));
+        const radius = Math.max(20, Math.min(40, minDim * 0.052 + c.share_pct * 0.4));
         posMap.set(c.id, { x: px, y: py, r: radius, c, col: getClusterColor(c.panic_pct, c.avg_sentiment) });
-      });
+      }
 
-      // Blue Team intervention expanding shockwave ring when activeTick >= triggerTick
+      // Blue Team intervention shockwave ring
       const dtBlue = activeTickRef.current - triggerTickRef.current;
       if (dtBlue >= 0 && dtBlue <= 6) {
-        const waveR = ((frame * 1.4) % (minDim * 0.65));
+        const waveR = (frame * 1.45) % (minDim * 0.65);
         const alpha = Math.max(0, 0.28 * (1 - waveR / (minDim * 0.65)));
         ctx.beginPath();
         ctx.arc(cx, cy, waveR, 0, Math.PI * 2);
         ctx.strokeStyle = `rgba(34, 211, 238, ${alpha.toFixed(3)})`;
-        ctx.lineWidth = 1.5;
+        ctx.lineWidth = 1.4;
         ctx.stroke();
       }
 
-      // 1. Curved For-You propagation arcs + travelling signal pulses
-      EDGES.forEach(([aId, bId], edgeIdx) => {
+      // 1. Curved For-You signal arcs & travelling data packets
+      for (let edgeIdx = 0; edgeIdx < EDGES.length; edgeIdx++) {
+        const [aId, bId] = EDGES[edgeIdx];
         const a = posMap.get(aId);
         const b = posMap.get(bId);
-        if (!a || !b) return;
-        const heat = (a.c.panic_pct + b.c.panic_pct) / 2;
-        const mx = (a.x + b.x) / 2 + (a.y - b.y) * 0.08;
-        const my = (a.y + b.y) / 2 + (b.x - a.x) * 0.08;
+        if (!a || !b) continue;
+        const heat = (a.c.panic_pct + b.c.panic_pct) * 0.5;
+        const mx = (a.x + b.x) * 0.5 + (a.y - b.y) * 0.08;
+        const my = (a.y + b.y) * 0.5 + (b.x - a.x) * 0.08;
 
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
         ctx.quadraticCurveTo(mx, my, b.x, b.y);
-        ctx.strokeStyle = heat > 42 ? "rgba(255, 59, 92, 0.24)" : "rgba(34, 211, 238, 0.13)";
-        ctx.lineWidth = heat > 42 ? 1.4 : 0.9;
+        ctx.strokeStyle = heat > 42 ? "rgba(255, 59, 92, 0.22)" : "rgba(34, 211, 238, 0.12)";
+        ctx.lineWidth = heat > 42 ? 1.3 : 0.85;
         ctx.stroke();
 
-        // Draw animated signal packets along edge
-        pulses.forEach((p) => {
-          if (p.edgeIdx !== edgeIdx) return;
-          p.progress = (p.progress + p.speed * (1 + heat / 90)) % 1;
+        for (let pi = 0; pi < pulses.length; pi++) {
+          const p = pulses[pi];
+          if (p.edgeIdx !== edgeIdx) continue;
+          p.progress = (p.progress + p.speed * (1 + heat / 95)) % 1;
           const t = p.progress;
           const inv = 1 - t;
           const sx = inv * inv * a.x + 2 * inv * t * mx + t * t * b.x;
           const sy = inv * inv * a.y + 2 * inv * t * my + t * t * b.y;
           const isHot = heat > 38 && p.isThreat;
 
-          ctx.beginPath();
-          ctx.arc(sx, sy, isHot ? 2.4 : 1.7, 0, Math.PI * 2);
           ctx.fillStyle = isHot ? "rgba(255, 59, 92, 0.92)" : "rgba(34, 211, 238, 0.85)";
+          ctx.beginPath();
+          ctx.arc(sx, sy, isHot ? 2.2 : 1.6, 0, Math.PI * 2);
           ctx.fill();
-        });
-      });
+        }
+      }
 
-      // 2. Orbiting micro-agent swarm particles around each behavioral gravity well
-      particles.forEach((pt) => {
+      // 2. Orbiting swarm agent particles (fast fillRect sub-pixel batching)
+      for (let i = 0; i < particles.length; i++) {
+        const pt = particles[i];
         const c = curClusters[pt.clusterIdx % curClusters.length];
-        if (!c) return;
+        if (!c) continue;
         const node = posMap.get(c.id);
-        if (!node) return;
-        const panicBoost = 1 + (c.panic_pct / 100) * 1.6;
+        if (!node) continue;
+        const panicBoost = 1 + (c.panic_pct / 100) * 1.5;
         pt.angle += pt.speed * panicBoost;
-        const orbitR = node.r * (0.95 + pt.radiusFrac * 0.85) + Math.sin(frame * 0.03 + pt.phase) * 3.5;
+        const orbitR = node.r * (0.95 + pt.radiusFrac * 0.88) + Math.sin(frame * 0.03 + pt.phase) * 3.0;
         const px = node.x + Math.cos(pt.angle) * orbitR;
         const py = node.y + Math.sin(pt.angle) * orbitR * 0.82;
 
-        ctx.beginPath();
-        ctx.arc(px, py, pt.size, 0, Math.PI * 2);
-        const alpha = 0.25 + (c.exposed_pct / 100) * 0.55;
+        const alpha = 0.24 + (c.exposed_pct / 100) * 0.56;
         ctx.fillStyle = `rgba(${node.col.r}, ${node.col.g}, ${node.col.b}, ${alpha.toFixed(2)})`;
-        ctx.fill();
-      });
+        ctx.fillRect(px, py, pt.size, pt.size);
+      }
 
-      // 3. Glowing behavioral gravity-well cores
-      curClusters.forEach((c) => {
+      // 3. Precision crosshair cores (zero gradient GC allocations!)
+      for (let i = 0; i < curClusters.length; i++) {
+        const c = curClusters[i];
         const node = posMap.get(c.id);
-        if (!node) return;
+        if (!node) continue;
         const { x, y, r, col } = node;
         const isSelected = selectedRef.current === c.id;
         const isHovered = hoveredRef.current === c.id;
 
-        // Soft radial bloom
-        const grad = ctx.createRadialGradient(x, y, r * 0.15, x, y, r * 1.9);
-        grad.addColorStop(0, `rgba(${col.r}, ${col.g}, ${col.b}, 0.36)`);
-        grad.addColorStop(0.55, `rgba(${col.r}, ${col.g}, ${col.b}, 0.08)`);
-        grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+        // Soft ambient halo ring
         ctx.beginPath();
-        ctx.arc(x, y, r * 1.9, 0, Math.PI * 2);
-        ctx.fillStyle = grad;
+        ctx.arc(x, y, r * 1.25, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(${col.r}, ${col.g}, ${col.b}, 0.08)`;
         ctx.fill();
 
-        // Pulsing panic sonar ring if high panic
+        // Pulsing sonar ring if panic >= 35%
         if (c.panic_pct >= 35) {
-          const pulseR = r + ((frame * 0.65) % 24);
-          const pAlpha = Math.max(0, 0.55 * (1 - (pulseR - r) / 24));
+          const pulseR = r + ((frame * 0.6) % 24);
+          const pAlpha = Math.max(0, 0.5 * (1 - (pulseR - r) / 24));
           ctx.beginPath();
           ctx.arc(x, y, pulseR, 0, Math.PI * 2);
           ctx.strokeStyle = `rgba(${col.r}, ${col.g}, ${col.b}, ${pAlpha.toFixed(2)})`;
-          ctx.lineWidth = 1.2;
+          ctx.lineWidth = 1.1;
           ctx.stroke();
         }
 
-        // Core glass disc
+        // Precision obsidian core
         ctx.beginPath();
-        ctx.arc(x, y, r * 0.72, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(6, 10, 20, 0.86)";
+        ctx.arc(x, y, r * 0.68, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(4, 7, 15, 0.92)";
         ctx.fill();
-        ctx.lineWidth = isSelected || isHovered ? 2.2 : 1.3;
+        ctx.lineWidth = isSelected || isHovered ? 2.0 : 1.2;
         ctx.strokeStyle = isSelected ? "#ffffff" : col.hex;
         ctx.stroke();
 
-        // Crisp center panic metric
-        ctx.fillStyle = "#ffffff";
-        ctx.font = "700 13px ui-monospace, SFMono-Regular, Menlo, monospace";
+        // Crisp center percentage
+        ctx.fillStyle = "#f8fafc";
+        ctx.font = "700 12px ui-monospace, SFMono-Regular, Menlo, monospace";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(`${Math.round(c.panic_pct)}%`, x, y);
-      });
-
-      rafId = requestAnimationFrame(draw);
+      }
     };
 
     rafId = requestAnimationFrame(draw);
     return () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener("resize", resize);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);
 
-  // Pointer hit-testing for clicking/hovering clusters directly on canvas
   const findClusterAt = (e: React.MouseEvent<HTMLCanvasElement>): ClusterNodeTelemetry | null => {
     const canvas = canvasRef.current;
     if (!canvas) return null;
@@ -319,7 +312,7 @@ export const SwarmCanvas = React.memo(function SwarmCanvas({
         className={`h-full w-full ${hoveredId ? "cursor-pointer" : "cursor-crosshair"}`}
       />
 
-      {/* Crisp DOM-rendered floating cluster labels (sharper than canvas text for CJK!) */}
+      {/* Crisp DOM-rendered floating cluster labels */}
       {clusters.map((c) => {
         const leftPct = 12 + (c.x / 100) * 76;
         const topPct = 14 + (c.y / 100) * 72;
@@ -345,11 +338,8 @@ export const SwarmCanvas = React.memo(function SwarmCanvas({
         </span>
         <span className="text-xs font-medium tracking-wide text-slate-200">
           {lang === "zh"
-            ? `群体认知场 · ${populationSize.toLocaleString()} 智能体实时演算`
+            ? `群体认知重力场 · ${populationSize.toLocaleString()} 智能体实时演算`
             : `Cognitive Field · ${populationSize.toLocaleString()} Active Agents`}
-        </span>
-        <span className="hidden rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] text-slate-400 sm:inline">
-          {lang === "zh" ? "点击任意集群追问动机" : "Click any cluster to interrogate"}
         </span>
       </div>
 
