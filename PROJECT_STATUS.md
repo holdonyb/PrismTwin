@@ -26,4 +26,4 @@
 - **GitHub Repo & CI**: https://github.com/holdonyb/PrismTwin (GitHub Actions `PrismTwin CI` green)
 - **GCP Cloud Run Backend**: https://prismtwin-api-77426305352.us-central1.run.app (2 vCPU / 2 GiB, `us-central1`, 100k agents in 849ms, GZip + LRU cache)
 - **Vercel Production Frontend**: https://frontend-rho-rouge-54.vercel.app (Next.js 15.5.29, Route `/` 11.7 kB, First Load JS 114 kB, wired to Cloud Run `NEXT_PUBLIC_API_BASE`)
-- **Supabase**: CLI not installed locally; ready-to-run SQL schema available at `deploy/supabase_schema.sql`.
+- **Supabase**: Reused active project `tcq-production` (`seeisnmiqmprualhfofi`, `ap-southeast-1`); created and verified `public.prismtwin_blind_backtests` and `public.prismtwin_shared_runs` with RLS enabled via `supabase db query`.
