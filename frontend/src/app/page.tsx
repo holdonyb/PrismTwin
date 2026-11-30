@@ -4,9 +4,7 @@ import dynamic from "next/dynamic";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
-  AlertTriangle,
   Bot,
-  Database,
   Globe,
   KeyRound,
   MessageSquare,
@@ -18,9 +16,10 @@ import {
   Send,
   ShieldCheck,
   Sparkles,
+  X,
 } from "lucide-react";
-import { ContagionMap } from "@/components/ContagionMap";
 import { FanChart } from "@/components/FanChart";
+import { SwarmCanvas } from "@/components/SwarmCanvas";
 import {
   BenchmarkSuiteReport,
   BYOKConfig,
@@ -57,6 +56,7 @@ export default function HomePage() {
   const [swarmMultiplier, setSwarmMultiplier] = useState<number>(1.0);
   const [forYouWeight, setForYouWeight] = useState<number>(0.7);
   const [metric, setMetric] = useState<"panic" | "trust" | "geo_pollution_pct" | "viral_reach_pct">("panic");
+  const [rightTab, setRightTab] = useState<"compare" | "geo" | "feed">("compare");
 
   const [result, setResult] = useState<SimulationResult | null>(null);
   const [comparison, setComparison] = useState<CompareResult | null>(null);
@@ -85,13 +85,12 @@ export default function HomePage() {
     [scenarios, selectedScenarioId]
   );
 
-  // Load saved BYOK config from browser localStorage
   useEffect(() => {
     try {
       const saved = localStorage.getItem("prismtwin_byok");
       if (saved) setByok(JSON.parse(saved));
     } catch {
-      // ignore storage errors
+      // ignore
     }
   }, []);
 
@@ -104,7 +103,7 @@ export default function HomePage() {
     }
   }, []);
 
-  // Parallel bootstrap: fetch CDN-cached /demoReplays.json AND probe live backend API
+  // Parallel bootstrap: Edge CDN /demoReplays.json + live backend probe
   useEffect(() => {
     let cancelled = false;
     fetch("/demoReplays.json")
@@ -154,7 +153,6 @@ export default function HomePage() {
     };
   }, []);
 
-  // Smooth timeline playback
   useEffect(() => {
     if (!playing || !result) return;
     const maxTick = Math.max(result.ticks - 1, 1);
@@ -166,7 +164,7 @@ export default function HomePage() {
         }
         return prev + 1;
       });
-    }, 260);
+    }, 240);
     return () => window.clearInterval(id);
   }, [playing, result]);
 
@@ -254,6 +252,7 @@ export default function HomePage() {
 
   const runComparison = async () => {
     if (!currentScenario) return;
+    setRightTab("compare");
     if (!backendOnline) {
       setComparison(demoData?.comparisons[currentScenario.id] || null);
       return;
@@ -342,7 +341,7 @@ export default function HomePage() {
   const benchmark = demoData?.benchmark;
 
   return (
-    <div className="min-h-screen bg-[#060913] text-slate-100">
+    <div className="min-h-screen text-slate-100">
       {byokOpen && (
         <BYOKDrawer
           open={byokOpen}
@@ -353,431 +352,492 @@ export default function HomePage() {
         />
       )}
 
-      {/* Top Tactical Command Bar */}
-      <header className="sticky top-0 z-20 border-b border-slate-800/80 bg-[#060913]/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
+      {/* Next-Gen Slim 56px Translucent Command Bar */}
+      <header className="sticky top-0 z-30 border-b border-white/[0.07] bg-[#03050a]/80 backdrop-blur-2xl">
+        <div className="mx-auto flex max-w-[1520px] flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+          {/* Brand + Live Status */}
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-cyan-500/15 ring-1 ring-cyan-400/30">
-              <Radar className="h-5 w-5 text-cyan-400" />
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-cyan-400/30 bg-cyan-400/10 shadow-[0_0_20px_rgba(34,211,238,0.18)]">
+              <Radar className="h-4 w-4 text-cyan-300" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-base font-bold tracking-tight text-white">PrismTwin</h1>
-                <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-cyan-300">
-                  v0.2 Open-Core
-                </span>
+            <div className="flex items-center gap-2.5">
+              <span className="text-sm font-semibold tracking-tight text-white">PrismTwin</span>
+              <span className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-2 py-0.5 text-[11px] text-slate-300">
                 <span
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                    backendOnline
-                      ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
-                      : "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30"
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    backendOnline ? "bg-emerald-400 shadow-[0_0_8px_#34d399]" : "bg-amber-400"
                   }`}
-                >
-                  {backendOnline
-                    ? lang === "zh"
-                      ? "实时引擎已连接"
-                      : "Live Engine Connected"
-                    : lang === "zh"
-                    ? "边缘秒开演示模式"
-                    : "Instant Edge Demo"}
-                </span>
-              </div>
-              <p className="text-xs text-slate-400">
-                {lang === "zh"
-                  ? "超大规模多智能体反事实叙事风洞 · 10万独立个体毫秒级 SIMD 推演"
-                  : "Massive Multi-Agent Counterfactual Narrative Wind Tunnel · 100k SIMD Engine"}
-              </p>
+                />
+                {backendOnline
+                  ? lang === "zh"
+                    ? "实时引擎"
+                    : "Live SIMD"
+                  : lang === "zh"
+                  ? "边缘演示"
+                  : "Edge Demo"}
+              </span>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          {/* Compact Segmented Scenario Switcher (Saves 140px above the fold!) */}
+          <div className="flex items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.025] p-1">
+            {scenarios.map((sc) => {
+              const active = sc.id === selectedScenarioId;
+              const shortLabel =
+                sc.id === "ev_battery_swarm"
+                  ? lang === "zh"
+                    ? "电车谣言 · 水军围剿"
+                    : "EV Swarm Siege"
+                  : sc.id === "short_seller_flash"
+                  ? lang === "zh"
+                    ? "做空小作文狙击"
+                    : "Short-Seller Flash"
+                  : lang === "zh"
+                  ? "AI搜索 GEO 投毒"
+                  : "GEO Poisoning";
+              return (
+                <button
+                  key={sc.id}
+                  onClick={() => handleScenarioChange(sc.id)}
+                  className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                    active
+                      ? "bg-white text-slate-950 shadow-sm"
+                      : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  {shortLabel}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Right Action Cluster */}
+          <div className="flex items-center gap-2">
             <button
               onClick={() => setByokOpen(true)}
-              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+              className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
                 byok.enabled && byok.api_key
-                  ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-300"
-                  : "border-slate-700 bg-slate-900 text-slate-300 hover:border-cyan-500/50"
+                  ? "border-emerald-400/50 bg-emerald-400/10 text-emerald-300"
+                  : "border-white/10 bg-white/[0.03] text-slate-300 hover:border-white/25 hover:text-white"
               }`}
             >
               <KeyRound className="h-3.5 w-3.5" />
-              {byok.enabled && byok.api_key ? "BYOK ON" : "BYOK LLM"}
+              BYOK
             </button>
             <button
               onClick={() => setLang(lang === "zh" ? "en" : "zh")}
-              className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-500/50"
+              className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-white/25 hover:text-white"
             >
               <Globe className="h-3.5 w-3.5 text-cyan-400" />
-              {lang === "zh" ? "EN / 中文" : "中文 / EN"}
+              {lang === "zh" ? "EN" : "中文"}
             </button>
             <button
               onClick={runComparison}
               disabled={comparing || !currentScenario}
-              className="flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-500/20 disabled:opacity-50"
+              className="flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] px-3.5 py-1.5 text-xs font-medium text-white transition hover:border-cyan-400/50 hover:bg-cyan-400/10 disabled:opacity-40"
             >
-              <Scale className="h-3.5 w-3.5" />
-              {comparing
-                ? lang === "zh"
-                  ? "对撞中..."
-                  : "Comparing..."
-                : lang === "zh"
-                ? "4策略平行对撞"
-                : "Compare All 4"}
+              <Scale className="h-3.5 w-3.5 text-cyan-300" />
+              {comparing ? "..." : lang === "zh" ? "4策略对撞" : "Compare 4"}
             </button>
             <button
               onClick={() => runSimulation()}
               disabled={loading || !currentScenario}
-              className="flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+              className="flex items-center gap-1.5 rounded-full bg-cyan-400 px-4 py-1.5 text-xs font-semibold text-slate-950 shadow-[0_0_24px_rgba(34,211,238,0.35)] transition hover:bg-cyan-300 disabled:opacity-40"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
-              {loading
-                ? lang === "zh"
-                  ? "推演中..."
-                  : "Running..."
-                : lang === "zh"
-                ? "启动集合推演"
-                : "Run Ensemble"}
+              {loading ? "..." : lang === "zh" ? "运行风洞" : "Simulate"}
             </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 py-5">
-        {/* Scenario Switcher Tabs */}
-        <div className="mb-5 grid grid-cols-1 gap-3 md:grid-cols-3">
-          {scenarios.map((sc) => {
-            const active = sc.id === selectedScenarioId;
-            return (
-              <button
-                key={sc.id}
-                onClick={() => handleScenarioChange(sc.id)}
-                className={`rounded-xl border p-3.5 text-left transition ${
-                  active
-                    ? "border-cyan-400/70 bg-cyan-950/25 shadow-[0_0_24px_rgba(34,211,238,0.12)]"
-                    : "border-slate-800/80 bg-[#0c1222] hover:border-slate-700"
-                }`}
-              >
-                <div className="mb-1 flex items-center justify-between">
-                  <span className="text-xs font-semibold text-white">{sc.title[lang]}</span>
-                  <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
-                    {sc.domain}
-                  </span>
+      {/* Main Spatial Observatory Grid */}
+      <main className="mx-auto grid max-w-[1520px] grid-cols-1 gap-4 px-4 py-4 lg:grid-cols-12">
+        {/* Left Glass Rail: Blue Team Counterfactuals & Precision Parameters */}
+        <aside className="flex flex-col gap-3 lg:col-span-3">
+          {currentScenario && (
+            <div className="glass-panel rounded-2xl p-4">
+              <div className="mb-3 border-b border-white/[0.07] pb-3">
+                <div className="text-[11px] font-medium uppercase tracking-widest text-cyan-400/90">
+                  {currentScenario.domain.replace("_", " ")}
                 </div>
-                <p className="line-clamp-2 text-xs text-slate-400">{sc.subtitle[lang]}</p>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Main 3-Column War Room */}
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          {/* Left Column: Blue Team Controls + DARPA Backtest Scorecard */}
-          <section className="space-y-4 lg:col-span-3">
-            {currentScenario && (
-              <div className="rounded-xl border border-slate-800/90 bg-[#0c1222] p-4">
-                <h2 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-cyan-400">
-                  <ShieldCheck className="h-4 w-4" />
-                  {lang === "zh" ? "蓝方反事实预案注入" : "Blue Team Counterfactuals"}
+                <h2 className="mt-0.5 text-sm font-semibold text-white">
+                  {currentScenario.title[lang]}
                 </h2>
-                <div className="space-y-2">
-                  {currentScenario.strategies.map((st) => {
-                    const active = st.id === selectedStrategyId;
-                    return (
-                      <button
-                        key={st.id}
-                        onClick={() => {
-                          setSelectedStrategyId(st.id);
-                          runSimulation(currentScenario.id, st.id, triggerHour);
-                        }}
-                        className={`w-full rounded-lg border p-2.5 text-left transition ${
-                          active
-                            ? "border-cyan-400 bg-cyan-500/10"
-                            : "border-slate-800 bg-slate-900/60 hover:border-slate-700"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="text-xs font-semibold text-slate-100">{st.name[lang]}</span>
-                          {st.streisand_risk >= 0.5 && (
-                            <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] text-rose-300">
-                              {lang === "zh" ? "反弹高危" : "Rebound"}
-                            </span>
-                          )}
-                        </div>
-                        <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-                          {st.description[lang]}
-                        </p>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="mt-4 space-y-3 border-t border-slate-800 pt-4 text-xs">
-                  <div>
-                    <div className="mb-1 flex justify-between text-slate-300">
-                      <span>{lang === "zh" ? "智能体规模 (Float32)" : "Agent Population"}</span>
-                      <span className="font-mono text-emerald-300">{populationSize.toLocaleString()}</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={5000}
-                      max={100000}
-                      step={5000}
-                      value={populationSize}
-                      onChange={(e) => setPopulationSize(Number(e.target.value))}
-                      className="w-full accent-emerald-400"
-                    />
-                  </div>
-                  <div>
-                    <div className="mb-1 flex justify-between text-slate-300">
-                      <span>{lang === "zh" ? "干预介入时间" : "Intervention Timing"}</span>
-                      <span className="font-mono text-cyan-300">T+{triggerHour}h</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={2}
-                      max={24}
-                      step={2}
-                      value={triggerHour}
-                      onChange={(e) => setTriggerHour(Number(e.target.value))}
-                      className="w-full accent-cyan-400"
-                    />
-                  </div>
-                  <div>
-                    <div className="mb-1 flex justify-between text-slate-300">
-                      <span>{lang === "zh" ? "红方 AI 水军强度" : "Red AI Swarm"}</span>
-                      <span className="font-mono text-rose-300">{swarmMultiplier.toFixed(1)}x</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.2}
-                      max={1.8}
-                      step={0.2}
-                      value={swarmMultiplier}
-                      onChange={(e) => setSwarmMultiplier(Number(e.target.value))}
-                      className="w-full accent-rose-500"
-                    />
-                  </div>
-                  <div>
-                    <div className="mb-1 flex justify-between text-slate-300">
-                      <span>{lang === "zh" ? "算法推荐流占比" : "For-You Weight"}</span>
-                      <span className="font-mono text-amber-300">{Math.round(forYouWeight * 100)}%</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.2}
-                      max={0.95}
-                      step={0.05}
-                      value={forYouWeight}
-                      onChange={(e) => setForYouWeight(Number(e.target.value))}
-                      className="w-full accent-amber-400"
-                    />
-                  </div>
-                </div>
+                <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                  {currentScenario.subtitle[lang]}
+                </p>
               </div>
-            )}
 
-            {benchmark && (
-              <div className="rounded-xl border border-slate-800/90 bg-[#0c1222] p-4">
-                <div className="mb-2 flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
-                    <Database className="h-3.5 w-3.5" />
-                    {lang === "zh" ? "DARPA 对齐回测基准" : "DARPA Backtest Score"}
-                  </span>
-                  <span className="font-mono text-[10px] text-slate-500">v{benchmark.version}</span>
-                </div>
-                <div className="grid grid-cols-3 gap-2 text-center">
-                  <div className="rounded-lg bg-slate-900/80 p-2">
-                    <div className="text-[10px] text-slate-400">EMD</div>
-                    <div className="font-mono text-xs font-bold text-emerald-300">{benchmark.avg_emd}</div>
-                  </div>
-                  <div className="rounded-lg bg-slate-900/80 p-2">
-                    <div className="text-[10px] text-slate-400">Pearson r</div>
-                    <div className="font-mono text-xs font-bold text-cyan-300">{benchmark.avg_pearson_r}</div>
-                  </div>
-                  <div className="rounded-lg bg-slate-900/80 p-2">
-                    <div className="text-[10px] text-slate-400">Brier</div>
-                    <div className="font-mono text-xs font-bold text-amber-300">{benchmark.avg_brier}</div>
-                  </div>
-                </div>
+              <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                <ShieldCheck className="h-3.5 w-3.5 text-cyan-400" />
+                {lang === "zh" ? "蓝方反事实预案" : "Blue Team Playbooks"}
               </div>
-            )}
-          </section>
 
-          {/* Center Column */}
-          <section className="space-y-4 lg:col-span-6">
-            {result && (
-              <>
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  <div className="rounded-xl border border-slate-800/90 bg-[#0c1222] p-3">
-                    <div className="text-[11px] text-slate-400">
-                      {lang === "zh" ? "P90 峰值恐慌" : "P90 Peak Panic"}
-                    </div>
-                    <div className="mt-1 text-xl font-bold text-rose-400">
-                      {result.summary.peak_panic_p90}%
-                    </div>
-                    <div className="text-[10px] text-slate-500">P50: {result.summary.peak_panic_p50}%</div>
+              <div className="space-y-1.5">
+                {currentScenario.strategies.map((st) => {
+                  const active = st.id === selectedStrategyId;
+                  return (
+                    <button
+                      key={st.id}
+                      onClick={() => {
+                        setSelectedStrategyId(st.id);
+                        runSimulation(currentScenario.id, st.id, triggerHour);
+                      }}
+                      className={`group w-full rounded-xl border px-3 py-2.5 text-left transition ${
+                        active
+                          ? "border-cyan-400/60 bg-cyan-400/[0.08] shadow-[inset_0_0_20px_rgba(34,211,238,0.06)]"
+                          : "border-transparent bg-white/[0.025] hover:border-white/10 hover:bg-white/[0.045]"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`text-xs font-medium ${active ? "text-white" : "text-slate-200"}`}>
+                          {st.name[lang]}
+                        </span>
+                        {st.streisand_risk >= 0.5 && (
+                          <span className="shrink-0 rounded-full bg-[#ff3b5c]/15 px-2 py-0.5 text-[10px] font-medium text-rose-300">
+                            {lang === "zh" ? "反弹高危" : "Rebound"}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-slate-400">
+                        {st.description[lang]}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Precision Hairline Sliders */}
+              <div className="mt-4 space-y-3.5 border-t border-white/[0.07] pt-4 text-xs">
+                <div>
+                  <div className="mb-1.5 flex justify-between">
+                    <span className="text-slate-400">{lang === "zh" ? "智能体规模" : "Agents (float32)"}</span>
+                    <span className="font-mono tabular-nums text-white">{populationSize.toLocaleString()}</span>
                   </div>
-                  <div className="rounded-xl border border-slate-800/90 bg-[#0c1222] p-3">
-                    <div className="text-[11px] text-slate-400">
-                      {lang === "zh" ? "48h 终态信任" : "48h Final Trust"}
-                    </div>
-                    <div className="mt-1 text-xl font-bold text-emerald-400">
-                      {result.summary.final_trust_p50}
-                    </div>
-                    <div className="text-[10px] text-slate-500">/ 100</div>
-                  </div>
-                  <div className="rounded-xl border border-slate-800/90 bg-[#0c1222] p-3">
-                    <div className="text-[11px] text-slate-400">
-                      {lang === "zh" ? "AI搜索污染度" : "GEO Pollution"}
-                    </div>
-                    <div className="mt-1 text-xl font-bold text-amber-400">
-                      {result.summary.final_geo_pollution_p50}%
-                    </div>
-                    <div className="text-[10px] text-slate-500">RAG Top-K</div>
-                  </div>
-                  <div className="rounded-xl border border-slate-800/90 bg-[#0c1222] p-3">
-                    <div className="text-[11px] text-slate-400">
-                      {lang === "zh" ? "综合尾部风险" : "Escalation Risk"}
-                    </div>
-                    <div className="mt-1 text-xl font-bold text-cyan-300">
-                      {result.summary.escalation_risk_score}
-                    </div>
-                    <div className="text-[10px] text-slate-500">
-                      {result.population_size.toLocaleString()} · {result.summary.elapsed_ms}ms
-                    </div>
-                  </div>
+                  <input
+                    type="range"
+                    min={5000}
+                    max={100000}
+                    step={5000}
+                    value={populationSize}
+                    onChange={(e) => setPopulationSize(Number(e.target.value))}
+                    className="prism-slider"
+                  />
                 </div>
 
                 <div>
-                  <ContagionMap
-                    clusters={activeClusters}
-                    streisandProb={result.summary.streisand_probability}
-                    activeHour={activeTick * 2}
-                    selectedClusterId={selectedCluster?.id || null}
-                    onSelectCluster={handleSelectCluster}
-                    lang={lang}
+                  <div className="mb-1.5 flex justify-between">
+                    <span className="text-slate-400">{lang === "zh" ? "蓝方介入时刻" : "Intervention Hour"}</span>
+                    <span className="font-mono tabular-nums text-cyan-300">T+{triggerHour}h</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={2}
+                    max={24}
+                    step={2}
+                    value={triggerHour}
+                    onChange={(e) => setTriggerHour(Number(e.target.value))}
+                    className="prism-slider"
                   />
-                  <div className="mt-2 flex items-center gap-3 rounded-lg border border-slate-800/80 bg-[#0c1222] px-3 py-2 text-xs">
-                    <button
-                      onClick={() => {
-                        if (activeTick >= result.ticks - 1) setActiveTick(0);
-                        setPlaying(!playing);
-                      }}
-                      className="flex items-center gap-1 rounded bg-cyan-500/20 px-2.5 py-1 font-medium text-cyan-300 hover:bg-cyan-500/30"
+                </div>
+
+                <div>
+                  <div className="mb-1.5 flex justify-between">
+                    <span className="text-slate-400">{lang === "zh" ? "红方 AI 水军强度" : "Red Swarm Power"}</span>
+                    <span className="font-mono tabular-nums text-rose-300">{swarmMultiplier.toFixed(1)}×</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={1.8}
+                    step={0.2}
+                    value={swarmMultiplier}
+                    onChange={(e) => setSwarmMultiplier(Number(e.target.value))}
+                    className="prism-slider prism-slider-crimson"
+                  />
+                </div>
+
+                <div>
+                  <div className="mb-1.5 flex justify-between">
+                    <span className="text-slate-400">{lang === "zh" ? "算法推荐流占比" : "For-You Feed Ratio"}</span>
+                    <span className="font-mono tabular-nums text-slate-200">{Math.round(forYouWeight * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={0.95}
+                    step={0.05}
+                    value={forYouWeight}
+                    onChange={(e) => setForYouWeight(Number(e.target.value))}
+                    className="prism-slider"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Compact DARPA Calibration Strip */}
+          {benchmark && (
+            <div className="glass-panel flex items-center justify-between rounded-2xl px-4 py-3 text-[11px]">
+              <span className="font-medium text-slate-400">
+                {lang === "zh" ? "DARPA 回测校准" : "DARPA Calibration"}
+              </span>
+              <div className="flex items-center gap-3 font-mono tabular-nums">
+                <span className="text-slate-300">
+                  EMD <strong className="text-white">{benchmark.avg_emd}</strong>
+                </span>
+                <span className="text-slate-300">
+                  r <strong className="text-cyan-300">{benchmark.avg_pearson_r}</strong>
+                </span>
+              </div>
+            </div>
+          )}
+        </aside>
+
+        {/* Center Living Spatial Stage */}
+        <section className="flex flex-col gap-3.5 lg:col-span-6">
+          {result && (
+            <>
+              {/* Unified Translucent Telemetry Strip (No rainbow box soup!) */}
+              <div className="glass-panel grid grid-cols-2 divide-x divide-white/[0.07] rounded-2xl sm:grid-cols-4">
+                <div className="px-4 py-3">
+                  <div className="text-[11px] text-slate-400">
+                    {lang === "zh" ? "P90 峰值恐慌" : "P90 Peak Panic"}
+                  </div>
+                  <div className="mt-0.5 flex items-baseline gap-1.5">
+                    <span
+                      className={`font-mono text-2xl font-semibold tabular-nums ${
+                        result.summary.peak_panic_p90 >= 45 ? "text-[#ff3b5c]" : "text-white"
+                      }`}
                     >
-                      {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                      {playing ? (lang === "zh" ? "暂停" : "Pause") : lang === "zh" ? "回放演化" : "Replay"}
-                    </button>
-                    <input
-                      type="range"
-                      min={0}
-                      max={Math.max(result.ticks - 1, 1)}
-                      value={activeTick}
-                      onChange={(e) => {
-                        setPlaying(false);
-                        setActiveTick(Number(e.target.value));
-                      }}
-                      className="flex-1 accent-cyan-400"
-                    />
-                    <span className="w-14 text-right font-mono text-cyan-300">T+{activeTick * 2}h</span>
+                      {result.summary.peak_panic_p90}%
+                    </span>
+                  </div>
+                  <div className="font-mono text-[10px] tabular-nums text-slate-500">
+                    P50 {result.summary.peak_panic_p50}%
                   </div>
                 </div>
 
-                {selectedCluster && (
-                  <div className="rounded-xl border border-cyan-500/40 bg-cyan-950/20 p-4">
-                    <div className="mb-2 flex items-center justify-between text-xs">
-                      <span className="flex items-center gap-1.5 font-semibold text-cyan-300">
-                        <MessageSquare className="h-4 w-4" />
-                        {lang === "zh"
-                          ? `深度追问群体：${selectedCluster.label.zh}`
-                          : `Interrogate Cluster: ${selectedCluster.label.en}`}
-                      </span>
-                      <span className="font-mono text-[11px] text-slate-400">
+                <div className="px-4 py-3">
+                  <div className="text-[11px] text-slate-400">
+                    {lang === "zh" ? "48h 终态信任" : "48h Final Trust"}
+                  </div>
+                  <div className="mt-0.5 font-mono text-2xl font-semibold tabular-nums text-white">
+                    {result.summary.final_trust_p50}
+                  </div>
+                  <div className="font-mono text-[10px] text-slate-500">/ 100 index</div>
+                </div>
+
+                <div className="px-4 py-3">
+                  <div className="text-[11px] text-slate-400">
+                    {lang === "zh" ? "AI 搜索污染度" : "GEO Pollution"}
+                  </div>
+                  <div
+                    className={`mt-0.5 font-mono text-2xl font-semibold tabular-nums ${
+                      result.summary.final_geo_pollution_p50 >= 40 ? "text-amber-300" : "text-white"
+                    }`}
+                  >
+                    {result.summary.final_geo_pollution_p50}%
+                  </div>
+                  <div className="font-mono text-[10px] text-slate-500">RAG Top-K</div>
+                </div>
+
+                <div className="px-4 py-3">
+                  <div className="text-[11px] text-slate-400">
+                    {lang === "zh" ? "综合尾部风险" : "Tail Risk Score"}
+                  </div>
+                  <div className="mt-0.5 font-mono text-2xl font-semibold tabular-nums text-cyan-300">
+                    {result.summary.escalation_risk_score}
+                  </div>
+                  <div className="font-mono text-[10px] tabular-nums text-slate-500">
+                    {result.ensemble_size}w · {result.summary.elapsed_ms}ms
+                  </div>
+                </div>
+              </div>
+
+              {/* 60fps Living Swarm Particle Wind Tunnel + Floating Glass Playback Pill */}
+              <div className="relative">
+                <SwarmCanvas
+                  clusters={activeClusters}
+                  streisandProb={result.summary.streisand_probability}
+                  activeTick={activeTick}
+                  triggerTick={result.trigger_tick}
+                  populationSize={result.population_size}
+                  selectedClusterId={selectedCluster?.id || null}
+                  onSelectCluster={handleSelectCluster}
+                  lang={lang}
+                />
+
+                {/* Floating Glass Playback Scrubber docked over bottom of canvas */}
+                <div className="absolute bottom-3 left-1/2 flex w-[92%] max-w-lg -translate-x-1/2 items-center gap-3 rounded-full border border-white/15 bg-[#050812]/85 px-3.5 py-1.5 backdrop-blur-xl">
+                  <button
+                    onClick={() => {
+                      if (activeTick >= result.ticks - 1) setActiveTick(0);
+                      setPlaying(!playing);
+                    }}
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-cyan-400 text-slate-950 transition hover:bg-cyan-300"
+                    title={playing ? "Pause" : "Replay"}
+                  >
+                    {playing ? <Pause className="h-3 w-3 fill-current" /> : <Play className="h-3 w-3 fill-current" />}
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={Math.max(result.ticks - 1, 1)}
+                    value={activeTick}
+                    onChange={(e) => {
+                      setPlaying(false);
+                      setActiveTick(Number(e.target.value));
+                    }}
+                    className="prism-slider flex-1"
+                  />
+                  <span className="w-12 text-right font-mono text-[11px] font-semibold tabular-nums text-cyan-300">
+                    T+{activeTick * 2}h
+                  </span>
+                </div>
+              </div>
+
+              {/* Contextual Agent Interrogation Drawer (appears only when user clicks a cluster) */}
+              {selectedCluster && (
+                <div className="glass-panel rounded-2xl border-cyan-400/40 p-4">
+                  <div className="mb-2.5 flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-2">
+                      <MessageSquare className="h-4 w-4 text-cyan-400" />
+                      <span className="font-semibold text-white">{selectedCluster.label[lang]}</span>
+                      <span className="font-mono text-[11px] tabular-nums text-slate-400">
                         Panic {selectedCluster.panic_pct}% · Sent {selectedCluster.avg_sentiment}
                       </span>
                     </div>
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={interrogateQ}
-                        onChange={(e) => setInterrogateQ(e.target.value)}
-                        placeholder={
-                          lang === "zh"
-                            ? "例如：官方发声明后为什么你们还是决定观望/退单？"
-                            : "e.g., Why did your group keep amplifying after the official statement?"
-                        }
-                        className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 focus:border-cyan-400 focus:outline-none"
-                      />
-                      <button
-                        onClick={handleInterrogate}
-                        disabled={interrogating}
-                        className="flex items-center gap-1 rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
-                      >
-                        <Send className="h-3.5 w-3.5" />
-                        {interrogating ? "..." : lang === "zh" ? "追问" : "Ask"}
-                      </button>
-                    </div>
-                    {interrogateAns && (
-                      <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950/80 p-3 text-xs leading-relaxed text-slate-200">
-                        {interrogateAns.answer[lang]}
-                        <div className="mt-1.5 text-[10px] text-slate-500">
-                          {interrogateAns.llm_mode} · GB-45438-2025/C2PA-SIM
-                        </div>
-                      </div>
-                    )}
+                    <button
+                      onClick={() => setSelectedCluster(null)}
+                      className="rounded-full p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
                   </div>
-                )}
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={interrogateQ}
+                      onChange={(e) => setInterrogateQ(e.target.value)}
+                      placeholder={
+                        lang === "zh"
+                          ? "追问该群体：为什么看到官方回应后仍然恐慌/转向？"
+                          : "Ask this cluster: Why did you shift stance after the Blue Team action?"
+                      }
+                      className="flex-1 rounded-xl border border-white/10 bg-black/50 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-cyan-400/60 focus:outline-none"
+                    />
+                    <button
+                      onClick={handleInterrogate}
+                      disabled={interrogating}
+                      className="flex items-center gap-1.5 rounded-xl bg-cyan-400 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-300 disabled:opacity-40"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      {interrogating ? "..." : lang === "zh" ? "追问" : "Ask"}
+                    </button>
+                  </div>
+                  {interrogateAns && (
+                    <div className="mt-3 rounded-xl border border-white/[0.07] bg-white/[0.03] p-3 text-xs leading-relaxed text-slate-200">
+                      {interrogateAns.answer[lang]}
+                    </div>
+                  )}
+                </div>
+              )}
 
-                <div className="rounded-xl border border-slate-800/90 bg-[#0c1222] p-4">
-                  <div className="mb-3 flex flex-wrap gap-1.5">
+              {/* High-Craft Gradient Monte Carlo Fan Chart */}
+              <div className="glass-panel rounded-2xl p-4">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.02] p-0.5">
                     {(
                       [
                         ["panic", "Panic", "恐慌指数"],
                         ["trust", "Trust", "品牌信任"],
-                        ["geo_pollution_pct", "GEO Pollution", "AI搜索污染"],
-                        ["viral_reach_pct", "Viral Reach", "推荐流触达"],
+                        ["geo_pollution_pct", "GEO", "AI搜索污染"],
+                        ["viral_reach_pct", "Reach", "推荐流触达"],
                       ] as const
                     ).map(([k, enL, zhL]) => (
                       <button
                         key={k}
                         onClick={() => setMetric(k)}
-                        className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                        className={`rounded-full px-3 py-1 text-xs font-medium transition ${
                           metric === k
-                            ? "bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-500/40"
-                            : "bg-slate-900 text-slate-400 hover:text-slate-200"
+                            ? "bg-white/15 text-white"
+                            : "text-slate-400 hover:text-slate-200"
                         }`}
                       >
                         {lang === "zh" ? zhL : enL}
                       </button>
                     ))}
                   </div>
-                  <FanChart
-                    timeline={result.timeline}
-                    metric={metric}
-                    triggerTick={result.trigger_tick}
-                    lang={lang}
-                  />
+                  <span className="text-[11px] text-slate-500">
+                    {lang === "zh" ? "悬停或点击图表同步时间轴" : "Hover or click to scrub timeline"}
+                  </span>
                 </div>
-              </>
-            )}
-          </section>
+                <FanChart
+                  timeline={result.timeline}
+                  metric={metric}
+                  triggerTick={result.trigger_tick}
+                  activeTick={activeTick}
+                  onSelectTick={(t) => {
+                    setPlaying(false);
+                    setActiveTick(t);
+                  }}
+                  lang={lang}
+                />
+              </div>
+            </>
+          )}
+        </section>
 
-          {/* Right Column */}
-          <section className="space-y-4 lg:col-span-3">
-            {comparison && currentScenario && (
-              <div className="rounded-xl border border-amber-500/35 bg-amber-950/15 p-4">
-                <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-amber-300">
-                  <Sparkles className="h-4 w-4" />
-                  {lang === "zh" ? "4策略平行对撞结论" : "Counterfactual Strategy Matrix"}
-                </h3>
-                <p className="mb-3 text-[11px] leading-relaxed text-amber-100/90">
+        {/* Right Tabbed Glass Intelligence Dock */}
+        <aside className="flex flex-col gap-3 lg:col-span-3">
+          <div className="glass-panel flex flex-1 flex-col rounded-2xl p-4">
+            {/* Segmented Intelligence Tabs */}
+            <div className="mb-4 grid grid-cols-3 gap-1 rounded-xl border border-white/[0.07] bg-white/[0.02] p-1 text-xs">
+              <button
+                onClick={() => setRightTab("compare")}
+                className={`flex items-center justify-center gap-1 rounded-lg py-1.5 font-medium transition ${
+                  rightTab === "compare" ? "bg-white/15 text-white" : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {lang === "zh" ? "对撞" : "Matrix"}
+              </button>
+              <button
+                onClick={() => setRightTab("geo")}
+                className={`flex items-center justify-center gap-1 rounded-lg py-1.5 font-medium transition ${
+                  rightTab === "geo" ? "bg-white/15 text-white" : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <Search className="h-3.5 w-3.5" />
+                {lang === "zh" ? "AI信源" : "GEO"}
+              </button>
+              <button
+                onClick={() => setRightTab("feed")}
+                className={`flex items-center justify-center gap-1 rounded-lg py-1.5 font-medium transition ${
+                  rightTab === "feed" ? "bg-white/15 text-white" : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <Activity className="h-3.5 w-3.5" />
+                {lang === "zh" ? "情报流" : "Feed"}
+              </button>
+            </div>
+
+            {/* Tab 1: Strategy Matrix */}
+            {rightTab === "compare" && comparison && currentScenario && (
+              <div className="flex flex-1 flex-col">
+                <p className="mb-4 text-xs leading-relaxed text-slate-300">
                   {comparison.recommendation_reason[lang]}
                 </p>
-                <div className="space-y-1.5">
+                <div className="space-y-2.5">
                   {[...comparison.runs]
                     .sort((a, b) => a.summary.escalation_risk_score - b.summary.escalation_risk_score)
-                    .map((r) => {
+                    .map((r, rankIdx) => {
                       const st = currentScenario.strategies.find((s) => s.id === r.strategy_id);
                       const isBest = r.strategy_id === comparison.recommended_strategy_id;
+                      const isActive = r.strategy_id === selectedStrategyId;
+                      const pct = Math.min(100, Math.max(8, r.summary.escalation_risk_score));
                       return (
                         <button
                           key={r.run_id}
@@ -786,18 +846,37 @@ export default function HomePage() {
                             setResult(r);
                             setActiveTick(r.ticks - 1);
                           }}
-                          className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs ${
-                            isBest
-                              ? "bg-emerald-500/15 ring-1 ring-emerald-500/40"
-                              : "bg-slate-900/70 hover:bg-slate-800/80"
+                          className={`w-full rounded-xl border p-3 text-left transition ${
+                            isActive
+                              ? "border-cyan-400/50 bg-cyan-400/[0.08]"
+                              : "border-white/[0.06] bg-white/[0.02] hover:border-white/15"
                           }`}
                         >
-                          <span className="truncate pr-2 font-medium text-slate-200">
-                            {st?.name[lang] || r.strategy_id}
-                          </span>
-                          <span className="font-mono text-[11px] text-slate-300">
-                            {r.summary.escalation_risk_score}
-                          </span>
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="truncate font-medium text-white">
+                              {rankIdx + 1}. {st?.name[lang] || r.strategy_id}
+                            </span>
+                            <span
+                              className={`font-mono font-semibold tabular-nums ${
+                                isBest ? "text-emerald-300" : pct > 45 ? "text-[#ff3b5c]" : "text-slate-300"
+                              }`}
+                            >
+                              {r.summary.escalation_risk_score}
+                            </span>
+                          </div>
+                          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
+                            <div
+                              className="h-full rounded-full transition-all"
+                              style={{
+                                width: `${pct}%`,
+                                backgroundColor: isBest ? "#10b981" : pct > 45 ? "#ff3b5c" : "#22d3ee",
+                              }}
+                            />
+                          </div>
+                          <div className="mt-1.5 flex justify-between font-mono text-[10px] tabular-nums text-slate-400">
+                            <span>P90 Panic {r.summary.peak_panic_p90}%</span>
+                            <span>GEO {r.summary.final_geo_pollution_p50}%</span>
+                          </div>
                         </button>
                       );
                     })}
@@ -805,84 +884,73 @@ export default function HomePage() {
               </div>
             )}
 
-            {result?.geo_sources && result.geo_sources.length > 0 && (
-              <div className="rounded-xl border border-slate-800/90 bg-[#0c1222] p-4">
-                <h3 className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold text-amber-300">
-                  <Search className="h-3.5 w-3.5" />
-                  {lang === "zh" ? "AI 搜索 Top-K 引用信源" : "AI-Search Top-K RAG Sources"}
-                </h3>
-                <div className="space-y-2">
-                  {result.geo_sources.map((src) => (
-                    <div
-                      key={src.doc_id}
-                      className="rounded-lg border border-slate-800/80 bg-slate-950/60 p-2 text-[11px]"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="truncate font-mono text-[10px] text-slate-400">
-                          {src.domain_name}
-                        </span>
-                        <span
-                          className={`rounded px-1 py-0.5 font-mono text-[9px] ${
-                            src.stance < 0
-                              ? "bg-rose-500/15 text-rose-300"
-                              : "bg-emerald-500/15 text-emerald-300"
-                          }`}
-                        >
-                          {src.stance < 0 ? "RISK" : "SAFE"} {src.authority}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-slate-300">{src.title[lang]}</p>
+            {/* Tab 2: AI-Search GEO Top-K Citations */}
+            {rightTab === "geo" && result?.geo_sources && (
+              <div className="space-y-2.5">
+                <p className="mb-2 text-xs text-slate-400">
+                  {lang === "zh"
+                    ? "模拟 ChatGPT / Perplexity / 豆包 实时检索排序前 4 位引用信源："
+                    : "Simulated Top-4 RAG citations surfaced by AI answer engines:"}
+                </p>
+                {result.geo_sources.map((src) => (
+                  <div
+                    key={src.doc_id}
+                    className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-3 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate font-mono text-[11px] text-slate-400">
+                        {src.domain_name}
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-medium ${
+                          src.stance < 0
+                            ? "bg-[#ff3b5c]/15 text-rose-300"
+                            : "bg-emerald-500/15 text-emerald-300"
+                        }`}
+                      >
+                        {src.stance < 0 ? "RISK" : "SAFE"} · {src.authority}
+                      </span>
                     </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {result && (
-              <div className="rounded-xl border border-slate-800/90 bg-[#0c1222] p-4">
-                <div className="mb-3 flex items-center justify-between">
-                  <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-200">
-                    <Activity className="h-4 w-4 text-cyan-400" />
-                    {lang === "zh" ? "沙盒演进情报流" : "Synthetic Discourse Feed"}
-                  </h3>
-                  <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[9px] text-slate-400">
-                    GB-45438-SIM
-                  </span>
-                </div>
-
-                <div className="space-y-3">
-                  {result.sample_posts.map((post) => (
-                    <div
-                      key={post.id}
-                      className="rounded-lg border border-slate-800/80 bg-slate-950/60 p-2.5 text-xs"
-                    >
-                      <div className="mb-1 flex items-center justify-between gap-2">
-                        <span className="flex items-center gap-1 font-mono text-[11px] text-cyan-300">
-                          {post.author_tier === "red_swarm" && (
-                            <Bot className="h-3 w-3 text-rose-400" />
-                          )}
-                          {post.author_handle}
-                        </span>
-                        <span className="text-[10px] text-slate-500">T+{post.hour}h</span>
-                      </div>
-                      <p className="text-[11px] leading-relaxed text-slate-300">
-                        {post.content[lang]}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="mt-4 rounded-lg border border-slate-800 bg-slate-900/50 p-2.5 text-[10px] leading-relaxed text-slate-400">
-                  <div className="mb-1 flex items-center gap-1 font-semibold text-slate-300">
-                    <AlertTriangle className="h-3 w-3 text-amber-400" />
-                    {lang === "zh" ? "安全与推演边界声明" : "Sandbox Notice"}
+                    <p className="mt-1.5 text-xs leading-relaxed text-slate-200">
+                      {src.title[lang]}
+                    </p>
                   </div>
-                  {result.watermark_notice[lang]}
-                </div>
+                ))}
               </div>
             )}
-          </section>
-        </div>
+
+            {/* Tab 3: Watermarked Synthetic Discourse Feed */}
+            {rightTab === "feed" && result && (
+              <div className="space-y-2.5 overflow-y-auto pr-0.5">
+                {result.sample_posts.map((post) => (
+                  <div
+                    key={post.id}
+                    className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-3 text-xs"
+                  >
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 font-mono text-[11px] text-cyan-300">
+                        {post.author_tier === "red_swarm" && <Bot className="h-3.5 w-3.5 text-[#ff3b5c]" />}
+                        {post.author_handle}
+                      </span>
+                      <span className="font-mono text-[10px] tabular-nums text-slate-500">
+                        T+{post.hour}h
+                      </span>
+                    </div>
+                    <p className="text-xs leading-relaxed text-slate-300">{post.content[lang]}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Minimal Compliance Footer */}
+            {result && (
+              <div className="mt-auto border-t border-white/[0.07] pt-3 text-[10px] leading-relaxed text-slate-500">
+                <span className="font-mono text-slate-400">GB-45438-2025 / C2PA-SIM</span> ·{" "}
+                {result.watermark_notice[lang]}
+              </div>
+            )}
+          </div>
+        </aside>
       </main>
     </div>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import { Lang, QuantileBand, TickEnsemblePoint } from "@/types/prismtwin";
 
 type MetricKey = "panic" | "trust" | "geo_pollution_pct" | "viral_reach_pct";
@@ -9,55 +9,73 @@ interface FanChartProps {
   timeline: TickEnsemblePoint[];
   metric: MetricKey;
   triggerTick: number;
+  activeTick: number;
+  onSelectTick?: (tick: number) => void;
   lang: Lang;
 }
 
 const METRIC_META: Record<
   MetricKey,
-  { en: string; zh: string; stroke: string; fill: string }
+  { en: string; zh: string; stroke: string; glow: string; gradStart: string; gradEnd: string }
 > = {
   panic: {
-    en: "Panic Index (P10–P90)",
-    zh: "恐慌指数分布带 (P10–P90)",
-    stroke: "#f43f5e",
-    fill: "rgba(244, 63, 94, 0.22)",
+    en: "Panic Index · P10–P90 Envelope",
+    zh: "恐慌指数 · P10–P90 概率扇形带",
+    stroke: "#ff3b5c",
+    glow: "rgba(255, 59, 92, 0.55)",
+    gradStart: "rgba(255, 59, 92, 0.34)",
+    gradEnd: "rgba(255, 59, 92, 0.02)",
   },
   trust: {
-    en: "Brand Trust (P10–P90)",
-    zh: "品牌信任度分布带 (P10–P90)",
+    en: "Brand Trust · P10–P90 Envelope",
+    zh: "品牌信任度 · P10–P90 概率扇形带",
     stroke: "#10b981",
-    fill: "rgba(16, 185, 129, 0.20)",
+    glow: "rgba(16, 185, 129, 0.50)",
+    gradStart: "rgba(16, 185, 129, 0.30)",
+    gradEnd: "rgba(16, 185, 129, 0.02)",
   },
   geo_pollution_pct: {
     en: "AI-Search GEO Pollution %",
-    zh: "AI搜索 (GEO) 答案污染率 %",
+    zh: "AI 搜索 (GEO) 答案污染率 %",
     stroke: "#f59e0b",
-    fill: "rgba(245, 158, 11, 0.22)",
+    glow: "rgba(245, 158, 11, 0.50)",
+    gradStart: "rgba(245, 158, 11, 0.30)",
+    gradEnd: "rgba(245, 158, 11, 0.02)",
   },
   viral_reach_pct: {
     en: "For-You Viral Reach %",
-    zh: "推荐流破圈触达率 %",
-    stroke: "#38bdf8",
-    fill: "rgba(56, 189, 248, 0.22)",
+    zh: "算法推荐流破圈触达率 %",
+    stroke: "#22d3ee",
+    glow: "rgba(34, 211, 238, 0.55)",
+    gradStart: "rgba(34, 211, 238, 0.32)",
+    gradEnd: "rgba(34, 211, 238, 0.02)",
   },
 };
 
-export const FanChart = React.memo(function FanChart({ timeline, metric, triggerTick, lang }: FanChartProps) {
+export const FanChart = React.memo(function FanChart({
+  timeline,
+  metric,
+  triggerTick,
+  activeTick,
+  onSelectTick,
+  lang,
+}: FanChartProps) {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
   if (!timeline.length) return null;
 
-  const width = 640;
-  const height = 220;
-  const padL = 38;
-  const padR = 16;
-  const padT = 18;
-  const padB = 28;
+  const width = 680;
+  const height = 188;
+  const padL = 34;
+  const padR = 14;
+  const padT = 16;
+  const padB = 24;
   const plotW = width - padL - padR;
   const plotH = height - padT - padB;
 
   const maxIdx = Math.max(timeline.length - 1, 1);
   const toX = (idx: number) => padL + (idx / maxIdx) * plotW;
   const toY = (val: number) => padT + plotH - (Math.min(Math.max(val, 0), 100) / 100) * plotH;
-
   const getBand = (pt: TickEnsemblePoint): QuantileBand => pt[metric];
 
   const p90Pts = timeline.map((pt, i) => `${toX(i).toFixed(1)},${toY(getBand(pt).p90).toFixed(1)}`);
@@ -75,68 +93,104 @@ export const FanChart = React.memo(function FanChart({ timeline, metric, trigger
 
   const triggerX = toX(Math.min(triggerTick, maxIdx));
   const meta = METRIC_META[metric];
+  const gradId = `fan-grad-${metric}`;
+  const focusIdx = hoverIdx !== null ? hoverIdx : Math.min(activeTick, maxIdx);
+  const focusPt = timeline[focusIdx];
+  const focusBand = getBand(focusPt);
+  const focusX = toX(focusIdx);
+  const focusY = toY(focusBand.p50);
 
   return (
     <div className="w-full">
-      <div className="mb-2 flex items-center justify-between text-xs text-slate-400">
-        <span className="font-medium text-slate-200">{meta[lang]}</span>
-        <div className="flex items-center gap-3">
-          <span className="flex items-center gap-1.5">
-            <span className="inline-block h-2 w-4 rounded-sm" style={{ backgroundColor: meta.fill }} />
-            P10–P90
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span className="font-medium text-slate-300">{meta[lang]}</span>
+        <div className="flex items-center gap-3 font-mono text-[11px] tabular-nums text-slate-400">
+          <span className="text-slate-200">T+{focusPt.hour}h</span>
+          <span>P10 {focusBand.p10}</span>
+          <span className="font-semibold" style={{ color: meta.stroke }}>
+            P50 {focusBand.p50}
           </span>
-          <span className="flex items-center gap-1.5">
-            <span className="inline-block h-0.5 w-4" style={{ backgroundColor: meta.stroke }} />
-            P50
-          </span>
+          <span>P90 {focusBand.p90}</span>
         </div>
       </div>
 
-      <svg viewBox={`0 0 ${width} ${height}`} className="w-full overflow-visible">
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="w-full cursor-crosshair select-none overflow-visible"
+        onMouseMove={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          const relX = ((e.clientX - rect.left) / rect.width) * width;
+          const rawIdx = Math.round(((relX - padL) / plotW) * maxIdx);
+          const clamped = Math.max(0, Math.min(maxIdx, rawIdx));
+          setHoverIdx(clamped);
+        }}
+        onClick={() => {
+          if (hoverIdx !== null && onSelectTick) onSelectTick(hoverIdx);
+        }}
+        onMouseLeave={() => setHoverIdx(null)}
+      >
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={meta.gradStart} />
+            <stop offset="100%" stopColor={meta.gradEnd} />
+          </linearGradient>
+        </defs>
+
         {[0, 25, 50, 75, 100].map((v) => {
           const y = toY(v);
           return (
             <g key={v}>
-              <line x1={padL} x2={width - padR} y1={y} y2={y} stroke="rgba(148,163,184,0.12)" strokeDasharray="3 3" />
-              <text x={padL - 8} y={y + 3} textAnchor="end" fontSize="10" fill="#64748b">
+              <line x1={padL} x2={width - padR} y1={y} y2={y} stroke="rgba(255,255,255,0.06)" />
+              <text x={padL - 8} y={y + 3} textAnchor="end" fontSize="10" fill="#475569">
                 {v}
               </text>
             </g>
           );
         })}
 
-        {/* Blue Team Trigger Marker */}
+        {/* Blue Team Trigger Vertical Marker */}
         <line
           x1={triggerX}
           x2={triggerX}
           y1={padT}
           y2={height - padB}
-          stroke="#38bdf8"
-          strokeWidth="1.4"
-          strokeDasharray="4 3"
+          stroke="rgba(34, 211, 238, 0.55)"
+          strokeWidth="1.2"
+          strokeDasharray="3 4"
         />
-        <text x={triggerX + 4} y={padT + 10} fontSize="10" fill="#38bdf8">
+        <text x={triggerX + 5} y={padT + 9} fontSize="10" fill="#22d3ee">
           {lang === "zh" ? `T+${triggerTick * 2}h 蓝方介入` : `T+${triggerTick * 2}h Blue Action`}
         </text>
 
-        {/* P10 - P90 Shaded Fan */}
-        <polygon points={fanPolygon} fill={meta.fill} />
+        {/* P10 - P90 Gradient Fan */}
+        <polygon points={fanPolygon} fill={`url(#${gradId})`} />
 
-        {/* P50 Median Curve */}
-        <path d={medianPath} fill="none" stroke={meta.stroke} strokeWidth="2.4" strokeLinecap="round" />
+        {/* Glowing P50 Median Curve */}
+        <path
+          d={medianPath}
+          fill="none"
+          stroke={meta.stroke}
+          strokeWidth="2.4"
+          strokeLinecap="round"
+          style={{ filter: `drop-shadow(0 0 6px ${meta.glow})` }}
+        />
 
-        {/* X Axis Hour Ticks */}
+        {/* Interactive Crosshair & Active Cursor */}
+        <line
+          x1={focusX}
+          x2={focusX}
+          y1={padT}
+          y2={height - padB}
+          stroke="rgba(255,255,255,0.18)"
+          strokeWidth="1"
+        />
+        <circle cx={focusX} cy={focusY} r="4.5" fill="#03050a" stroke={meta.stroke} strokeWidth="2.2" />
+
+        {/* X Axis Ticks */}
         {timeline
           .filter((_, idx) => idx % 4 === 0 || idx === timeline.length - 1)
           .map((pt) => (
-            <text
-              key={pt.tick}
-              x={toX(pt.tick)}
-              y={height - 8}
-              textAnchor="middle"
-              fontSize="10"
-              fill="#64748b"
-            >
+            <text key={pt.tick} x={toX(pt.tick)} y={height - 6} textAnchor="middle" fontSize="10" fill="#475569">
               +{pt.hour}h
             </text>
           ))}
