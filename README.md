@@ -3,7 +3,11 @@
 **Open-Core Counterfactual Narrative Wind Tunnel & Multi-Agent Cognitive Wargaming Engine**  
 **开源反事实叙事风洞与多智能体认知推演沙盘**
 
-> Stop predicting the future with a single brittle LLM chat. Stress-test crisis responses, coordinated AI swarms, algorithm-driven feeds, and AI-search (GEO) poisoning across **10,000+ tiered agents** and **32+ Monte Carlo parallel worlds** — running locally in under 2 minutes with zero Docker, zero Zep, and zero Neo4j.
+- **Live Web War-Room (Vercel)**: https://frontend-rho-rouge-54.vercel.app
+- **Live 100k-Agent Engine API (GCP Cloud Run)**: https://prismtwin-api-77426305352.us-central1.run.app/api/health
+- **GitHub Repository**: https://github.com/holdonyb/PrismTwin
+
+> Stop predicting the future with a single brittle LLM chat. Stress-test crisis responses, coordinated AI swarms, algorithm-driven feeds, and AI-search (GEO) poisoning across **10,000–100,000 tiered agents** and **Monte Carlo parallel worlds** — running 100k agents in **334 ms locally** (849 ms on 2 vCPU Cloud Run) with zero Docker, zero Zep, and zero Neo4j.
 
 ---
 

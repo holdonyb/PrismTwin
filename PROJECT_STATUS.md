@@ -22,8 +22,8 @@
 - **Deployment & CI Kit**:
   - `.github/workflows/ci.yml`, `backend/Dockerfile`, `deploy/cloudrun.yaml`, `frontend/vercel.json`, `deploy/supabase_schema.sql`.
 
-## Ready for External Publish (Requires Explicit User Trigger)
-1. Push `E:\work\PrismTwin` to GitHub repository.
-2. Connect `frontend/` to Vercel (works immediately in Instant Demo Mode even before backend deploy).
-3. Deploy `backend/` to GCP Cloud Run and set `NEXT_PUBLIC_API_BASE` on Vercel.
-4. Apply `deploy/supabase_schema.sql` to Supabase for the weekly public 48h blind backtest leaderboard.
+## Live Production Deployments (Verified 2026-11-30)
+- **GitHub Repo & CI**: https://github.com/holdonyb/PrismTwin (GitHub Actions `PrismTwin CI` green)
+- **GCP Cloud Run Backend**: https://prismtwin-api-77426305352.us-central1.run.app (2 vCPU / 2 GiB, `us-central1`, 100k agents in 849ms, GZip + LRU cache)
+- **Vercel Production Frontend**: https://frontend-rho-rouge-54.vercel.app (Next.js 15.5.29, Route `/` 11.7 kB, First Load JS 114 kB, wired to Cloud Run `NEXT_PUBLIC_API_BASE`)
+- **Supabase**: CLI not installed locally; ready-to-run SQL schema available at `deploy/supabase_schema.sql`.
