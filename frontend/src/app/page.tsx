@@ -11,6 +11,7 @@ import {
   Globe,
   KeyRound,
   MessageSquare,
+  Microscope,
   Pause,
   PenLine,
   Play,
@@ -19,14 +20,16 @@ import {
   Search,
   Send,
   ShieldCheck,
-  Sparkles,
   Users,
   Wand2,
   X,
 } from "lucide-react";
+import { AgentSpotlightPanel } from "@/components/AgentSpotlightPanel";
+import { CSRGraphStrip } from "@/components/CSRGraphStrip";
 import { FanChart } from "@/components/FanChart";
 import { SwarmCanvas } from "@/components/SwarmCanvas";
 import {
+  AgentSpotlightResponse,
   AgentTurnRecord,
   BenchmarkSuiteReport,
   BYOKConfig,
@@ -34,7 +37,9 @@ import {
   ClusterNodeTelemetry,
   CompareResult,
   CustomTestResult,
+  DistilledPolicySummary,
   DraftAnatomy,
+  GrassrootsVoiceRecord,
   HarnessTelemetry,
   InterrogateResponse,
   Lang,
@@ -97,16 +102,20 @@ export default function HomePage() {
   const [customDraft, setCustomDraft] = useState<string>(DRAFT_STARTERS[0].textZh);
   const [draftAnatomy, setDraftAnatomy] = useState<DraftAnatomy | null>(null);
   const [agentCouncil, setAgentCouncil] = useState<AgentTurnRecord[]>([]);
+  const [grassrootsVoices, setGrassrootsVoices] = useState<GrassrootsVoiceRecord[]>([]);
+  const [policyDistillation, setPolicyDistillation] = useState<DistilledPolicySummary | null>(null);
+  const [activeSpotlight, setActiveSpotlight] = useState<AgentSpotlightResponse | null>(null);
+  const [spotlightLoading, setSpotlightLoading] = useState<boolean>(false);
   const [harnessInfo, setHarnessInfo] = useState<HarnessTelemetry | null>(null);
   const [causalChain, setCausalChain] = useState<CausalStep[]>([]);
   const [baselineRun, setBaselineRun] = useState<SimulationResult | null>(null);
 
-  const [populationSize, setPopulationSize] = useState<number>(10000);
+  const [populationSize, setPopulationSize] = useState<number>(50000);
   const [triggerHour, setTriggerHour] = useState<number>(6);
   const [swarmMultiplier, setSwarmMultiplier] = useState<number>(1.0);
   const [forYouWeight, setForYouWeight] = useState<number>(0.7);
   const [metric, setMetric] = useState<"panic" | "trust" | "geo_pollution_pct" | "viral_reach_pct">("panic");
-  const [rightTab, setRightTab] = useState<"council" | "causal" | "compare" | "geo">("council");
+  const [rightTab, setRightTab] = useState<"council" | "spotlight" | "causal" | "compare" | "geo">("council");
 
   const [result, setResult] = useState<SimulationResult | null>(null);
   const [comparison, setComparison] = useState<CompareResult | null>(null);
@@ -332,6 +341,9 @@ export default function HomePage() {
       const data: CustomTestResult = await res.json();
       setDraftAnatomy(data.anatomy);
       setAgentCouncil(data.agent_council || []);
+      setGrassrootsVoices(data.grassroots_voices || []);
+      setPolicyDistillation(data.policy_distillation || null);
+      setActiveSpotlight(null);
       setHarnessInfo(data.harness || null);
       setResult(data.custom_run);
       setBaselineRun(data.baseline_run);
@@ -342,12 +354,69 @@ export default function HomePage() {
     }
   };
 
+  const inspectIndividualAgent = useCallback(
+    async (agentIndex: number, question?: string, hydrateLlm = true) => {
+      if (!result) return;
+      setRightTab("spotlight");
+      setSpotlightLoading(true);
+      try {
+        if (backendOnline) {
+          const res = await fetch(`${API_BASE}/api/simulations/agent_spotlight`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              run_id: result.run_id,
+              scenario_id: result.scenario_id,
+              strategy_id: result.strategy_id,
+              agent_index: agentIndex,
+              population_size: result.population_size,
+              trigger_tick: result.trigger_tick,
+              custom_response_text: inputMode === "custom" ? customDraft.trim() : null,
+              question: question || null,
+              hydrate_llm: hydrateLlm,
+              seed: 42,
+              byok: byok.enabled && byok.api_key ? byok : null,
+            }),
+          });
+          if (res.ok) {
+            setActiveSpotlight(await res.json());
+            return;
+          }
+        }
+        const localProf =
+          result.spotlight_samples?.find((s) => s.agent_index === agentIndex) || result.spotlight_samples?.[0];
+        if (localProf) {
+          setActiveSpotlight({
+            profile: localProf,
+            hydrated_reply: {
+              en: `As ${localProf.micro_label.en} (${localProf.panicking_friends}/${localProf.out_degree} peers panicking), I chose ${localProf.primary_action}.`,
+              zh: `我是 #${String(localProf.agent_index).padStart(5, "0")}（${localProf.micro_label.zh}），互关好友里 ${localProf.panicking_friends}/${localProf.out_degree} 人恐慌，所以我最终选择了「${localProf.action_label.zh}」。`,
+            },
+            flip_condition: {
+              en: "Release raw unedited telemetry verified by an independent third-party lab.",
+              zh: "公开未经剪辑的原始后台数据并由第三方权威实验室现场复测。",
+            },
+            llm_mode: "deterministic_fast",
+            latency_ms: 1,
+            synthetic_watermark: true,
+          });
+        }
+      } finally {
+        setSpotlightLoading(false);
+      }
+    },
+    [backendOnline, byok, customDraft, inputMode, result]
+  );
+
   const runSimulation = useCallback(
     async (scenarioId = selectedScenarioId, strategyId = selectedStrategyId, hour = triggerHour) => {
       setSelectedCluster(null);
       setInterrogateAns(null);
       setDraftAnatomy(null);
       setAgentCouncil([]);
+      setGrassrootsVoices([]);
+      setPolicyDistillation(null);
+      setActiveSpotlight(null);
       setHarnessInfo(null);
 
       const cmpBase =
@@ -553,12 +622,12 @@ export default function HomePage() {
                 />
                 {vertexReady
                   ? lang === "zh"
-                    ? "Vertex AI 智能体 + SIMD"
-                    : "Vertex AI Agents + SIMD"
+                    ? "Vertex AI 策略蒸馏 + CSR图谱"
+                    : "Vertex AI Distilled + CSR"
                   : backendOnline
                   ? lang === "zh"
-                    ? "实时引擎"
-                    : "Live SIMD"
+                    ? "CSR 实时引擎"
+                    : "Live CSR"
                   : lang === "zh"
                   ? "边缘演示"
                   : "Edge Demo"}
@@ -699,7 +768,9 @@ export default function HomePage() {
                   <label className="flex cursor-pointer items-center justify-between rounded-xl border border-cyan-400/25 bg-cyan-400/[0.06] px-3 py-2 text-[11px]">
                     <span className="flex items-center gap-1.5 font-medium text-cyan-200">
                       <Cpu className="h-3.5 w-3.5 text-cyan-400" />
-                      {lang === "zh" ? "Vertex AI 多智能体耦合" : "Vertex AI Agent Harness"}
+                      {lang === "zh"
+                        ? "Vertex AI 64微画像策略蒸馏 + 草根原声"
+                        : "Vertex AI 64-Persona Policy + Grassroots"}
                     </span>
                     <input
                       type="checkbox"
@@ -717,11 +788,11 @@ export default function HomePage() {
                     <Play className="h-3.5 w-3.5 fill-current" />
                     {loading
                       ? lang === "zh"
-                        ? "10 个智能体正在阅读辩论并驱动状态机..."
-                        : "Agents debating & driving 10k SIMD..."
+                        ? `在线策略蒸馏 + ${(populationSize * 12).toLocaleString()} 边 CSR 图谱演算中...`
+                        : "Distilling 64×6 policy & CSR graph..."
                       : lang === "zh"
-                      ? "智能体深度解读 + 10万风洞压测"
-                      : "Run Agent Council + SIMD Test"}
+                      ? `启动策略蒸馏 + ${populationSize.toLocaleString()} 人 CSR 图谱压测`
+                      : `Run Distilled Policy + ${populationSize.toLocaleString()} CSR Sim`}
                   </button>
 
                   {/* Agent 0 Framing Scores + Exact Quote Landmine Cards */}
@@ -825,7 +896,7 @@ export default function HomePage() {
               <div className="mt-4 space-y-3 border-t border-white/[0.07] pt-3.5 text-xs">
                 <div>
                   <div className="mb-1 flex justify-between">
-                    <span className="text-slate-400">{lang === "zh" ? "下游状态机规模" : "SIMD Population"}</span>
+                    <span className="text-slate-400">{lang === "zh" ? "CSR 异构智能体规模" : "CSR Agent Population"}</span>
                     <span className="font-mono tabular-nums text-white">{populationSize.toLocaleString()}</span>
                   </div>
                   <input
@@ -972,6 +1043,7 @@ export default function HomePage() {
                   activeTick={activeTick}
                   triggerTick={result.trigger_tick}
                   populationSize={result.population_size}
+                  totalEdges={result.graph_telemetry?.num_edges}
                   selectedClusterId={selectedCluster?.id || null}
                   onSelectCluster={handleSelectCluster}
                   lang={lang}
@@ -1003,9 +1075,21 @@ export default function HomePage() {
                 </div>
               </div>
 
+              {result.graph_telemetry && (
+                <CSRGraphStrip
+                  telemetry={result.graph_telemetry}
+                  distillation={policyDistillation}
+                  lang={lang}
+                  onOpenSpotlight={() => {
+                    const firstIdx = result.spotlight_samples?.[0]?.agent_index ?? 3842;
+                    inspectIndividualAgent(firstIdx, undefined, true);
+                  }}
+                />
+              )}
+
               {selectedCluster && (
                 <div className="glass-panel rounded-2xl border-cyan-400/40 p-4">
-                  <div className="mb-2.5 flex items-center justify-between text-xs">
+                  <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-2">
                       <MessageSquare className="h-4 w-4 text-cyan-400" />
                       <span className="font-semibold text-white">{selectedCluster.label[lang]}</span>
@@ -1013,12 +1097,28 @@ export default function HomePage() {
                         Panic {selectedCluster.panic_pct}% · Sent {selectedCluster.avg_sentiment}
                       </span>
                     </div>
-                    <button
-                      onClick={() => setSelectedCluster(null)}
-                      className="rounded-full p-1 text-slate-400 hover:bg-white/10 hover:text-white"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={() => {
+                          const match = result.spotlight_samples?.find(
+                            (s) => s.macro_archetype === selectedCluster.id
+                          );
+                          const targetIdx =
+                            match?.agent_index ?? Math.floor(Math.random() * result.population_size);
+                          inspectIndividualAgent(targetIdx, undefined, true);
+                        }}
+                        className="flex items-center gap-1 rounded-full border border-cyan-400/40 bg-cyan-400/10 px-2.5 py-0.5 text-[10px] font-medium text-cyan-200 hover:bg-cyan-400/20"
+                      >
+                        <Microscope className="h-3 w-3" />
+                        {lang === "zh" ? "抽检该圈层真实个体 #ID" : "Sample #ID from Cluster"}
+                      </button>
+                      <button
+                        onClick={() => setSelectedCluster(null)}
+                        className="rounded-full p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
                   <div className="flex gap-2">
                     <input
@@ -1098,7 +1198,7 @@ export default function HomePage() {
         {/* Right Expanded Agent Council & Causal Intelligence Dock (4 cols for rich readable debate!) */}
         <aside className="flex flex-col gap-3 lg:col-span-4">
           <div className="glass-panel flex flex-1 flex-col rounded-2xl p-4">
-            <div className="mb-3 grid grid-cols-4 gap-1 rounded-xl border border-white/[0.07] bg-white/[0.02] p-1 text-[11px]">
+            <div className="mb-3 grid grid-cols-5 gap-1 rounded-xl border border-white/[0.07] bg-white/[0.02] p-1 text-[11px]">
               <button
                 onClick={() => setRightTab("council")}
                 className={`flex items-center justify-center gap-1 rounded-lg py-1.5 font-medium transition ${
@@ -1106,7 +1206,16 @@ export default function HomePage() {
                 }`}
               >
                 <Users className="h-3.5 w-3.5" />
-                {lang === "zh" ? "智能体辩论" : "Agents"}
+                {lang === "zh" ? "大V议会" : "KOLs"}
+              </button>
+              <button
+                onClick={() => setRightTab("spotlight")}
+                className={`flex items-center justify-center gap-1 rounded-lg py-1.5 font-medium transition ${
+                  rightTab === "spotlight" ? "bg-cyan-400/20 text-cyan-300" : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <Microscope className="h-3.5 w-3.5" />
+                {lang === "zh" ? "草根#ID" : "#ID"}
               </button>
               <button
                 onClick={() => setRightTab("causal")}
@@ -1149,6 +1258,19 @@ export default function HomePage() {
               </div>
             )}
 
+            {/* Tab Spotlight: Individual #ID Microscope + CSR Graph Walker + Grassroots Voices */}
+            {rightTab === "spotlight" && result && (
+              <AgentSpotlightPanel
+                lang={lang}
+                populationSize={result.population_size}
+                spotlightSamples={result.spotlight_samples || []}
+                grassrootsVoices={grassrootsVoices}
+                activeSpotlight={activeSpotlight}
+                spotlightLoading={spotlightLoading}
+                onInspectAgent={inspectIndividualAgent}
+              />
+            )}
+
             {/* Tab 0: Live Embodied 6-Agent Round 1 & Round 2 Debate Transcript */}
             {rightTab === "council" && (
               <div className="max-h-[610px] space-y-2.5 overflow-y-auto pr-1">
@@ -1157,8 +1279,8 @@ export default function HomePage() {
                     <Users className="mx-auto mb-2 h-6 w-6 text-cyan-400/70" />
                     <p className="leading-relaxed">
                       {lang === "zh"
-                        ? "点击左侧「智能体深度解读 + 10万风洞压测」，启动 6 位 Vertex AI 具身智能体阅读你的原话、抓出话柄、展开两轮互相辩论，并驱动下游 10 万状态机演化。"
-                        : "Click 'Run Agent Council + SIMD Test' on the left to launch 6 embodied Vertex AI agents debating your exact words across 2 rounds and driving the 100k SIMD state machine."}
+                        ? "点击左侧启动压测，Vertex AI 将并发完成话柄诊断、6大核心大V两轮交叉辩论、64微画像在线策略蒸馏与草根 #ID 原声抽样，驱动 60 万边 CSR 真实社交网络演化。"
+                        : "Click Run on the left to trigger Agent 0 framing, 6-KOL 2-round debate, 64-persona online policy distillation, and 600k-edge CSR social network contagion."}
                     </p>
                   </div>
                 ) : (

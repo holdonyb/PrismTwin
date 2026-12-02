@@ -9,6 +9,7 @@ interface SwarmCanvasProps {
   activeTick: number;
   triggerTick: number;
   populationSize: number;
+  totalEdges?: number;
   selectedClusterId: string | null;
   onSelectCluster: (cluster: ClusterNodeTelemetry) => void;
   lang: Lang;
@@ -54,6 +55,7 @@ export const SwarmCanvas = React.memo(function SwarmCanvas({
   activeTick,
   triggerTick,
   populationSize,
+  totalEdges,
   selectedClusterId,
   onSelectCluster,
   lang,
@@ -338,8 +340,8 @@ export const SwarmCanvas = React.memo(function SwarmCanvas({
         </span>
         <span className="text-xs font-medium tracking-wide text-slate-200">
           {lang === "zh"
-            ? `群体认知重力场 · ${populationSize.toLocaleString()} 智能体实时演算`
-            : `Cognitive Field · ${populationSize.toLocaleString()} Active Agents`}
+            ? `${populationSize.toLocaleString()} 个体 · ${(totalEdges ?? populationSize * 12).toLocaleString()} CSR 社交边 · 64 微画像`
+            : `${populationSize.toLocaleString()} Agents · ${(totalEdges ?? populationSize * 12).toLocaleString()} CSR Edges · 64 Personas`}
         </span>
       </div>
 

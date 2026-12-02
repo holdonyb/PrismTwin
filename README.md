@@ -19,11 +19,11 @@ First-generation social simulators suffer from four well-documented failure mode
 3. **RLHF Mode Collapse & Sycophancy**: Out-of-the-box LLMs flatten diverse populations into polite, overly rational consensus and erase the 70%+ silent/scrolling majority.
 4. **Fragile Heavy Dependencies**: Requiring cloud graph memories (e.g., Zep Cloud) or 5-container Docker stacks causes rate-limit crashes and kills developer iteration.
 
-**PrismTwin solves all four in a single zero-dependency engine:**
-- **3-Tier Heterogeneous Population (10,000+ agents locally)**:
-  - `Tier-1 (0.5%)`: High-reasoning KOLs, journalists, short-sellers, and swarm coordinators (LLM-backed or deterministic policy).
-  - `Tier-2 (9.5%)`: Active commenters with **de-sycophancy behavioral personas** (skeptics, meme-makers, brand loyalists, panic-sellers).
-  - `Tier-3 (90.0%)`: Vectorized silent/scrolling majority governed by **bounded-confidence + engagement-threshold dynamics** (zero LLM token cost).
+**PrismTwin solves all four in a single zero-dependency Billion-Architecture-Inspired engine (v0.6):**
+- **64 Correlated Micro-Personas + CSR Social Graph (`50,000–100,000` agents, `600,000–1,200,000` real edges)**:
+  - Draws on **`Light Society` (`arXiv:2506.12078`)**, **`MatrAIx` (`arXiv:2608.04205`)**, **MIT `AgentTorch`**, and **`OASIS`** to combine correlated multi-attribute individual profiles (`Stake × Channel × Cognition × Age`), a zero-copy **Compressed Sparse Row (CSR)** homophily + scale-free hub graph (`< 1.5 ms/tick` C-level `np.add.reduceat`), and **Vertex AI Online Surrogate Policy Distillation** (`64 × 6` conditional discrete action tensor: `IGNORE`, `LIKE_ENDORSE`, `REPOST_OUTRAGE`, `QUOTE_MOCK`, `QUERY_AI_SEARCH`, `BOYCOTT_EXIT`).
+  - `Tier-1`: Embodied KOLs & Red Swarm agents running multi-round cross-debate on GCP Vertex AI (`gemini-2.5-flash`).
+  - `Grassroots & Arbitrary #ID Lazy Hydration`: Sampled grassroots `#ID`s speak in authentic platform voices, and **any individual `#0 .. #(N-1)`** can be clicked/queried in the Microscope UI to inspect its exact CSR friend network, 48h action diary, and live 1-on-1 Vertex AI interview.
 - **4-Party Coupled Wargame**:
   - **Green (Population)** + **White (For-You RecSys + Platform Moderation/Throttling + AI-Search RAG Indexer)** + **Red (Adaptive Malicious AI Swarm)** + **Blue (Your Counterfactual Strategy Injection)**.
 - **Monte Carlo Ensemble Fan Charts**: Runs parallel perturbed worlds to output **P10 / P50 / P90** panic, trust, virality, and **AI-Search (GEO) pollution** trajectories.

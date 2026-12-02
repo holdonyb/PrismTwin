@@ -1,4 +1,4 @@
-"""FastAPI server for PrismTwin v0.2 with GZip compression, LRU caching, and non-blocking SQLite writes."""
+"""FastAPI server for PrismTwin v0.6 with CSR Graph, Policy Distillation, and Individual #ID Spotlight API."""
 
 from __future__ import annotations
 
@@ -12,10 +12,14 @@ from fastapi.middleware.gzip import GZipMiddleware
 from prismtwin import __version__
 from prismtwin.engine.benchmark import run_benchmark_suite
 from prismtwin.engine.simulator import compare_strategies, run_ensemble_simulation
+from prismtwin.framework.snapshot_cache import build_individual_profile, get_world_snapshot
 from prismtwin.harness.coupled_runner import run_agentic_counterfactual_test
+from prismtwin.harness.grassroots_agents import hydrate_individual_spotlight
 from prismtwin.harness.vertex_client import DEFAULT_INTERPRETER_MODEL, DEFAULT_VERTEX_LOCATION, get_llm_client
 from prismtwin.llm.router import enrich_posts_with_byok, interrogate_agent_persona
 from prismtwin.models import (
+    AgentSpotlightRequest,
+    AgentSpotlightResponse,
     BenchmarkSuiteReport,
     CompareRequest,
     CompareResult,
@@ -33,15 +37,14 @@ from prismtwin.storage.sqlite_store import SQLiteRunStore
 DB_PATH = Path(os.environ.get("PRISMTWIN_DB_PATH", "data/prismtwin.db"))
 store = SQLiteRunStore(DB_PATH)
 
-# Bounded LRU response cache for deterministic runs (< 1 ms repeat latency)
 _SIM_CACHE: OrderedDict[tuple, SimulationResult] = OrderedDict()
 _BENCH_CACHE: BenchmarkSuiteReport | None = None
 _MAX_CACHE = 128
 
 app = FastAPI(
     title="PrismTwin Counterfactual Narrative Wind Tunnel API",
-    version=__version__,
-    description="Zero-dependency 10k-100k Multi-Agent Monte Carlo Simulation & GEO Pollution Wargaming API.",
+    version="0.6.0",
+    description="Billion-Architecture CSR Social Graph + 64-Persona Online Policy Distillation + Lazy #ID Hydration API.",
 )
 
 app.add_middleware(GZipMiddleware, minimum_size=1024)
@@ -72,16 +75,26 @@ def _cache_key(req: SimulationRequest) -> tuple:
 def health() -> dict:
     return {
         "status": "ok",
-        "version": "0.5.0-agentic",
+        "version": "0.6.0-csr-distilled",
         "sandbox_mode": "defensive_closed_only",
         "max_population": 100_000,
+        "micro_personas": 64,
+        "discrete_actions": 6,
+        "social_graph": "csr_scale_free_homophily",
         "agent_harness": {
             "provider": "gcp_vertex_ai",
             "location": DEFAULT_VERTEX_LOCATION,
             "model": DEFAULT_INTERPRETER_MODEL,
             "vertex_enabled": get_llm_client().vertex_enabled(),
         },
-        "perf_features": ["vertex_parallel_council", "simd_float32", "multithread_ensemble", "gzip", "lru_cache"],
+        "perf_features": [
+            "csr_spmv_reduceat",
+            "64_persona_policy_distillation",
+            "grassroots_batch_hydration",
+            "lazy_agent_id_spotlight",
+            "multithread_ensemble",
+            "gzip",
+        ],
     }
 
 
@@ -110,7 +123,8 @@ async def api_run_simulation(req: SimulationRequest, bg: BackgroundTasks) -> Sim
     if not use_byok and key in _SIM_CACHE:
         _SIM_CACHE.move_to_end(key)
         cached = _SIM_CACHE[key]
-        return cached
+        if get_world_snapshot(cached.run_id) is not None:
+            return cached
 
     try:
         result = run_ensemble_simulation(req)
@@ -155,6 +169,59 @@ async def api_interrogate(req: InterrogateRequest) -> InterrogateResponse:
     return await interrogate_agent_persona(req)
 
 
+@app.post("/api/simulations/agent_spotlight", response_model=AgentSpotlightResponse)
+async def api_agent_spotlight(req: AgentSpotlightRequest) -> AgentSpotlightResponse:
+    """
+    Lazy Individual #ID Hydration Endpoint:
+    Inspect ANY individual agent #0..#(N-1) with its correlated 64-micro-persona card,
+    real CSR friend connections, 48h discrete action diary, and live Vertex AI 1-on-1 interview.
+    """
+    try:
+        scenario = get_scenario(req.scenario_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    snap = get_world_snapshot(req.run_id)
+    if snap is None:
+        valid_ids = {s.id for s in scenario.strategies}
+        strat_id = req.strategy_id if req.strategy_id in valid_ids else scenario.strategies[0].id
+        rebuilt = run_ensemble_simulation(
+            SimulationRequest(
+                scenario_id=scenario.id,
+                strategy_id=strat_id,
+                trigger_tick=req.trigger_tick,
+                population_size=req.population_size,
+                ensemble_size=4,
+                ticks=24,
+                seed=req.seed,
+            )
+        )
+        snap = get_world_snapshot(rebuilt.run_id)
+        if snap is None:
+            raise HTTPException(status_code=500, detail="Failed to materialize population snapshot")
+
+    profile = build_individual_profile(snap, req.agent_index, max_neighbors=8)
+    resp_text = (
+        req.custom_response_text.strip()
+        if (req.custom_response_text and req.custom_response_text.strip())
+        else next(
+            (s.description.zh for s in scenario.strategies if s.id == req.strategy_id),
+            scenario.strategies[0].description.zh,
+        )
+    )
+    crisis_text = f"{scenario.seed_narrative.zh} ({scenario.seed_narrative.en})"
+
+    return await hydrate_individual_spotlight(
+        client=get_llm_client(),
+        profile=profile,
+        crisis_text=crisis_text,
+        response_text=resp_text,
+        question=req.question,
+        hydrate_llm=req.hydrate_llm,
+        byok=req.byok,
+    )
+
+
 @app.post("/api/simulations/custom_test", response_model=CustomTestResult)
 async def api_custom_test(req: CustomTestRequest, bg: BackgroundTasks) -> CustomTestResult:
     try:
@@ -169,18 +236,18 @@ async def api_custom_test(req: CustomTestRequest, bg: BackgroundTasks) -> Custom
 def api_benchmarks() -> BenchmarkSuiteReport:
     global _BENCH_CACHE
     if _BENCH_CACHE is None:
-        _BENCH_CACHE = run_benchmark_suite(population_size=10_000, ensemble_size=12)
+        _BENCH_CACHE = run_benchmark_suite(population_size=5_000, ensemble_size=8)
     return _BENCH_CACHE
 
 
 @app.get("/api/runs")
-def api_list_runs(limit: int = 20) -> list[dict]:
-    return store.list_recent_runs(limit=min(max(limit, 1), 100))
+def api_list_runs() -> list[dict]:
+    return store.list_recent_runs(limit=25)
 
 
 @app.get("/api/runs/{run_id}", response_model=SimulationResult)
 def api_get_run(run_id: str) -> SimulationResult:
-    run = store.get_run(run_id)
-    if not run:
-        raise HTTPException(status_code=404, detail=f"Run not found: {run_id}")
-    return run
+    found = store.get_run(run_id)
+    if not found:
+        raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found")
+    return found

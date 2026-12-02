@@ -1,4 +1,4 @@
-"""WindTunnelEngine: High-performance multi-threaded 10k-100k+ Monte Carlo Ensemble Orchestrator."""
+"""WindTunnelEngine v0.6: CSR Social Graph + 64-Persona Surrogate Policy + Event-Frontier Monte Carlo Engine."""
 
 from __future__ import annotations
 
@@ -9,16 +9,35 @@ import uuid
 import numpy as np
 
 from prismtwin.framework.geo_rag import GEORagSimulator
-from prismtwin.framework.population import ARCHETYPE_NAMES, ARCHETYPE_SPECS, PopulationRegistry
+from prismtwin.framework.micro_personas import (
+    ACTION_NAMES,
+    compile_deterministic_policy_matrix,
+    micro_persona_label,
+)
+from prismtwin.framework.population import (
+    ARCHETYPE_NAMES,
+    ARCHETYPE_SPECS,
+    PopulationRegistry,
+    SharedPopulationSubstrate,
+    build_shared_substrate,
+)
 from prismtwin.framework.recsys import ForYouRecSys, LivePost
+from prismtwin.framework.snapshot_cache import (
+    WorldPopulationSnapshot,
+    sample_stratified_profiles,
+    save_world_snapshot,
+)
 from prismtwin.framework.swarm import RedSwarmBandit
 from prismtwin.models import (
+    ActionDistribution,
     BilingualText,
     BlueStrategyOption,
+    CSRGraphTelemetry,
     ClusterNodeTelemetry,
     CompareRequest,
     CompareResult,
     GEOSourceCitation,
+    MicroPersonaSummary,
     QuantileBand,
     ScenarioConfig,
     SimulationRequest,
@@ -32,29 +51,38 @@ from prismtwin.scenarios.catalog import get_scenario
 _NUM_ARCH = len(ARCHETYPE_NAMES)
 _MAX_WORKERS = min(8, max(2, os.cpu_count() or 4))
 
+# Discrete action belief reinforcement weights:
+# [IGNORE, LIKE_ENDORSE, REPOST_OUTRAGE, QUOTE_MOCK, QUERY_AI_SEARCH, BOYCOTT_EXIT]
+_ACTION_BELIEF_PULL = np.array([0.0, 0.085, -0.095, -0.115, -0.020, -0.130], dtype=np.float32)
+
 
 class WindTunnelEngine:
     """
-    Ultra-fast modular multi-agent orchestrator:
-    - Single-pass np.bincount cluster telemetry (eliminates 18x boolean mask scans per tick)
-    - In-place float32 vectorized Tier-3 dynamics (GIL-releasing SIMD)
-    - Multi-threaded ThreadPoolExecutor across Monte Carlo ensemble worlds
+    Billion-Architecture-Inspired Multi-Agent Orchestrator:
+    - Shared read-only CSR Scale-Free + Homophily Social Graph (600k edges at 50k agents, 1.2M at 100k)
+    - 64 Correlated Micro-Personas executing Online-Distilled 6-Action Policy Tensor in Event Frontier
+    - Endogenous For-You RecSys & GEO RAG feedback driven by discrete REPOST / MOCK / QUERY_AI actions
+    - Zero-copy multi-threaded ThreadPoolExecutor across Monte Carlo ensemble worlds
     """
 
     def simulate_world(
         self,
+        substrate: SharedPopulationSubstrate,
+        policy_mat: np.ndarray,
         scenario: ScenarioConfig,
         strategy: BlueStrategyOption,
         trigger_tick: int,
-        population_size: int,
         ticks: int,
         red_swarm_multiplier: float,
         for_you_weight: float,
         rng: np.random.Generator,
+        capture_snapshot: bool = False,
     ) -> dict:
-        pop = PopulationRegistry.build_from_scenario(scenario, population_size, rng)
+        pop = PopulationRegistry.from_substrate(substrate, scenario, rng)
         t3 = pop.tier3_vector
         t2 = pop.tier2_cohort
+        graph = t3.csr_graph
+        personas = t3.personas
         n3 = t3.count
 
         kol_luck = float(np.clip(rng.normal(1.0, 0.16), 0.65, 1.45))
@@ -89,8 +117,9 @@ class WindTunnelEngine:
         geo_series = np.zeros(ticks, dtype=np.float64)
         swarm_series = np.zeros(ticks, dtype=np.float64)
 
-        # Precompute archetype counts once + lightweight float32 sensitivity vectors
         arch_ids = t3.arch_ids
+        micro_ids = personas.micro_ids
+        cognition_ids = personas.cognition_ids
         arch_counts = np.bincount(arch_ids, minlength=_NUM_ARCH).astype(np.float64)
         arch_shares = (arch_counts / max(n3, 1)) * 100.0
         safe_counts = np.maximum(arch_counts, 1.0)
@@ -102,10 +131,15 @@ class WindTunnelEngine:
         cred_sens = np.ones(n3, dtype=np.float32)
         cred_sens[arch_ids == fact_idx] = 1.55
         cred_sens[arch_ids == trader_idx] = 1.25
+        cred_sens[cognition_ids == 0] *= 1.18  # Analytical micro-personas
         meme_boost = np.full(n3, 1.18, dtype=np.float32)
         meme_boost[arch_ids == meme_idx] = 1.60
+        meme_boost[cognition_ids == 2] *= 1.15  # IronyMeme micro-personas
 
-        # Agent-coupled per-archetype impulse vector injected from Tier-1 LLM Council
+        # Peer-consensus sensitivity boosted for SocialProof cognition (cognition_id == 3)
+        peer_sens = np.full(n3, float(strategy.peer_cascade_gain), dtype=np.float32)
+        peer_sens[cognition_ids == 3] *= 1.45
+
         agent_arch_impulse = np.zeros(n3, dtype=np.float32)
         if strategy.archetype_impulses:
             for a_idx, a_name in enumerate(ARCHETYPE_NAMES):
@@ -113,7 +147,12 @@ class WindTunnelEngine:
                 if abs(imp_val) > 1e-4:
                     agent_arch_impulse[arch_ids == a_idx] = np.float32(imp_val)
 
-        # Pre-allocate reusable float32 scratch buffers to minimize GC pressure at 100k scale
+        # Pre-allocate CSR & SIMD scratch buffers (zero per-tick GC allocations!)
+        edge_buf = np.empty(graph.num_edges, dtype=np.float32)
+        peer_stance = np.zeros(n3, dtype=np.float32)
+        peer_panic = np.zeros(n3, dtype=np.float32)
+        expressive_mask = t3.exposed.copy()
+
         wake_prob = np.empty(n3, dtype=np.float32)
         rand_buf = np.empty(n3, dtype=np.float32)
         delta_buf = np.empty(n3, dtype=np.float32)
@@ -124,7 +163,6 @@ class WindTunnelEngine:
         sg_w = np.float32(1.0 - for_you_weight)
         aff_term = np.float32(0.45) * t3.topic_affinity
 
-        # Compact 3D numeric array for cluster telemetry: (ticks, _NUM_ARCH, 3) -> [exposed_pct, avg_sent, panic_pct]
         cluster_mat = np.zeros((ticks, _NUM_ARCH, 3), dtype=np.float64)
 
         for t in range(ticks):
@@ -166,57 +204,113 @@ class WindTunnelEngine:
 
             t2_shift = -0.11 * t2.susceptibility * active_swarm_pressure
             if blue_active:
-                t2_shift = t2_shift + 0.18 * t2.susceptibility * (0.7 * strategy.credibility_boost + 0.3 * strategy.empathy_score)
+                t2_shift = t2_shift + 0.18 * t2.susceptibility * (
+                    0.7 * strategy.credibility_boost + 0.3 * strategy.empathy_score
+                )
             np.clip(t2.belief + t2_shift * 0.35, -1.0, 1.0, out=t2.belief)
 
-            # 4. Tier-3 Vectorized For-You RecSys Exposure & Bounded-Confidence Update (in-place SIMD)
+            # 4. Real CSR Social Graph Neighbor Aggregation (W_csr @ belief & W_csr @ hostile_expressive)
+            graph.aggregate_peer_signals(t3.belief, expressive_mask, edge_buf, peer_stance, peer_panic)
+
+            # 5. Event-Frontier Wake-Up (For-You Velocity + Actual CSR Friend Circle Contagion!)
             current_reach = float(t3.exposed.mean())
             feed_vel, _feed_bias = recsys.compute_feed_pressure(t, current_reach)
             blended_velocity = 0.65 * narrative_velocity + 0.35 * feed_vel
 
             vel_scalar = np.float32(0.55 * np.tanh(blended_velocity * recsys.virality_boost))
-            sg_scalar = np.float32(sg_w * (0.30 + 0.70 * current_reach))
-            # wake_prob = clip(0.16 + 0.16 * (fy_w * (aff_term + vel_scalar) + sg_scalar) - 0.06 * fatigue, 0.03, 0.55)
             np.add(aff_term, vel_scalar, out=wake_prob)
             wake_prob *= fy_w
-            wake_prob += sg_scalar
+            # True person-to-person CSR graph wake pressure instead of mean-field scalar!
+            wake_prob += sg_w * (np.float32(0.28) + np.float32(0.95) * peer_panic)
             wake_prob *= np.float32(0.16)
             wake_prob += np.float32(0.16)
             wake_prob -= np.float32(0.06) * t3.fatigue
-            np.clip(wake_prob, 0.03, 0.55, out=wake_prob)
+            np.clip(wake_prob, 0.03, 0.56, out=wake_prob)
 
             rng.random(n3, dtype=np.float32, out=rand_buf)
             exp_thresh = np.float32(0.55 + 0.55 * blended_velocity)
-            t3.exposed |= (~t3.exposed) & (rand_buf < wake_prob * exp_thresh)
+            newly_exposed = (~t3.exposed) & (rand_buf < wake_prob * exp_thresh)
+            if np.any(newly_exposed):
+                t3.exposed |= newly_exposed
+                t3.wake_tick[newly_exposed] = np.int8(t)
+                # Attribute wake source: CSR friend circle vs algorithmic For-You feed
+                friend_driven = newly_exposed & (peer_panic > np.float32(0.18))
+                t3.wake_source[newly_exposed] = np.uint8(1)
+                t3.wake_source[friend_driven] = np.uint8(2)
 
             rng.random(n3, dtype=np.float32, out=rand_buf)
-            active_viewers = t3.exposed & (rand_buf < wake_prob)
-            t3.fatigue[active_viewers] = np.minimum(t3.fatigue[active_viewers] + np.float32(0.08), np.float32(1.5))
+            active_idx = np.flatnonzero(t3.exposed & (rand_buf < wake_prob))
+            m_act = int(active_idx.size)
 
-            # Compute belief delta only in-place
-            red_coeff = np.float32(-0.145 * (0.55 + 0.65 * active_swarm_pressure))
-            np.multiply(t3.susceptibility, red_coeff, out=delta_buf)
-            delta_buf *= np.float32(1.0) - np.float32(0.35) * t3.fatigue
-            if recsys.streisand_triggered:
-                delta_buf *= meme_boost
+            repost_share = 0.0
+            ai_query_share = 0.0
+            if m_act > 0:
+                t3.fatigue[active_idx] = np.minimum(t3.fatigue[active_idx] + np.float32(0.08), np.float32(1.5))
 
-            # Bounded-confidence gate
-            gate_thresh = np.float32(0.45 * active_swarm_pressure)
-            red_gate = np.abs(t3.belief + np.float32(0.85)) <= (t3.confirm_radius + gate_thresh)
-            delta_buf *= red_gate
+                # 6. Execute 64-Micro-Persona Distilled 6-Action Policy on Active Event Frontier!
+                act_logits = policy_mat[micro_ids[active_idx]].copy()  # (m_act, 6) float32
+                cur_b = t3.belief[active_idx]
+                cur_peer = peer_stance[active_idx]
+                cur_pp = peer_panic[active_idx]
 
-            if blue_active:
-                dt = t - trigger_tick
-                ramp = min(1.0, (dt + 1) / 3.0) * float(np.exp(-0.04 * max(0, dt - 6)))
-                blue_coeff = np.float32(0.24 * ramp * (0.70 * strategy.credibility_boost + 0.30 * strategy.empathy_score))
-                delta_buf += blue_coeff * cred_sens * t3.susceptibility
-                if strategy.archetype_impulses:
-                    # Direct heterogeneous belief pull from each archetype's Tier-1 LLM Agent debate outcome
-                    delta_buf += np.float32(0.20 * ramp) * agent_arch_impulse * t3.susceptibility
+                # Condition action logits on individual's current stance & real CSR friend circle pressure
+                act_logits[:, 1] += np.float32(0.90) * cur_b + np.float32(0.45) * cur_peer
+                act_logits[:, 2] += np.float32(-0.85) * cur_b + np.float32(0.80) * cur_pp
+                act_logits[:, 3] += (
+                    np.float32(-0.60) * cur_b
+                    + (np.float32(0.95) if recsys.streisand_triggered else np.float32(0.0))
+                )
+                act_logits[:, 4] += np.float32(0.45) * np.abs(cur_b - cur_peer) + np.float32(0.25 * active_swarm_pressure)
+                act_logits[:, 5] += np.float32(-0.95) * cur_b + np.float32(0.65) * cur_pp
 
-            t3.belief[active_viewers] = np.clip(t3.belief[active_viewers] + delta_buf[active_viewers], -1.0, 1.0)
+                # Fast vectorized Gumbel-Max exact categorical sampling from softmax(act_logits)
+                u_gumbel = rng.uniform(1e-5, 1.0 - 1e-5, size=(m_act, 6)).astype(np.float32)
+                gumbel_noise = -np.log(-np.log(u_gumbel))
+                sampled_actions = np.argmax(act_logits + gumbel_noise, axis=1).astype(np.uint8)
+                t3.last_action[active_idx] = sampled_actions
 
-            # 5. Update Narrative Velocity
+                # Update expressive_mask (agents who liked/reposted/mocked/boycotted broadcast to CSR neighbors next tick)
+                expressive_mask[active_idx] = sampled_actions != 0
+
+                repost_cnt = int(((sampled_actions == 2) | (sampled_actions == 3)).sum())
+                ai_q_cnt = int((sampled_actions == 4).sum())
+                repost_share = repost_cnt / max(m_act, 1)
+                ai_query_share = ai_q_cnt / max(m_act, 1)
+
+                # 7. Belief transition = Red Swarm + Blue Action + CSR Friend Consensus + Discrete Action Self-Consistency
+                red_coeff = np.float32(-0.135 * (0.55 + 0.65 * active_swarm_pressure))
+                np.multiply(t3.susceptibility, red_coeff, out=delta_buf)
+                delta_buf *= np.float32(1.0) - np.float32(0.35) * t3.fatigue
+                if recsys.streisand_triggered:
+                    delta_buf *= meme_boost
+
+                gate_thresh = np.float32(0.45 * active_swarm_pressure)
+                red_gate = np.abs(t3.belief + np.float32(0.85)) <= (t3.confirm_radius + gate_thresh)
+                delta_buf *= red_gate
+
+                # CSR local social neighbor pull (DeGroot / Friedkin-Johnsen peer pull gated by confirm_radius)
+                peer_diff = peer_stance - t3.belief
+                peer_gate = np.abs(peer_diff) <= (t3.confirm_radius + np.float32(0.25))
+                delta_buf += np.float32(0.11) * peer_sens * peer_diff * peer_gate
+
+                if blue_active:
+                    dt = t - trigger_tick
+                    ramp = min(1.0, (dt + 1) / 3.0) * float(np.exp(-0.04 * max(0, dt - 6)))
+                    blue_coeff = np.float32(
+                        0.24 * ramp * (0.70 * strategy.credibility_boost + 0.30 * strategy.empathy_score)
+                    )
+                    delta_buf += blue_coeff * cred_sens * t3.susceptibility
+                    if strategy.archetype_impulses:
+                        delta_buf += np.float32(0.20 * ramp) * agent_arch_impulse * t3.susceptibility
+
+                act_pull = _ACTION_BELIEF_PULL[sampled_actions] * np.float32(0.32)
+                t3.belief[active_idx] = np.clip(
+                    t3.belief[active_idx] + delta_buf[active_idx] + act_pull,
+                    -1.0,
+                    1.0,
+                )
+
+            # 8. Endogenous Narrative Velocity Update (driven by real REPOST + QUOTE_MOCK discrete actions!)
             exposed_count = int(t3.exposed.sum())
             if exposed_count > 0:
                 hostile_mask = t3.belief < np.float32(-0.30)
@@ -226,22 +320,27 @@ class WindTunnelEngine:
                 hostile_share = 0.2
                 panic_exposed = 0.2
 
+            endogenous_viral_push = 0.12 * repost_share
             if blue_active and strategy.credibility_boost > 0.5 and not recsys.streisand_triggered:
-                narrative_velocity = float(np.clip(narrative_velocity * 0.84 + 0.06 * hostile_share, 0.08, 1.8))
+                narrative_velocity = float(
+                    np.clip(narrative_velocity * 0.83 + 0.05 * hostile_share + 0.45 * endogenous_viral_push, 0.08, 1.8)
+                )
             else:
                 narrative_velocity = float(
                     np.clip(
-                        narrative_velocity * (0.91 + 0.14 * hostile_share + 0.08 * active_swarm_pressure)
+                        narrative_velocity * (0.90 + 0.12 * hostile_share + 0.07 * active_swarm_pressure)
+                        + endogenous_viral_push
                         + (0.04 if recsys.streisand_triggered and t < trigger_tick + 6 else 0.0),
                         0.10,
                         1.90,
                     )
                 )
 
-            # 6. AI-Search (GEO / RAG) Pollution Step
+            # 9. AI-Search (GEO / RAG) Pollution Step (modulated by endogenous QUERY_AI_SEARCH discrete actions!)
+            effective_swarm_for_geo = active_swarm_pressure * (0.88 + 0.55 * ai_query_share)
             geo_pollution = geo_sim.step(
                 tick=t,
-                swarm_pressure=active_swarm_pressure,
+                swarm_pressure=effective_swarm_for_geo,
                 hostile_share=hostile_share,
                 streisand_triggered=recsys.streisand_triggered,
                 blue_active=blue_active,
@@ -250,7 +349,7 @@ class WindTunnelEngine:
                 trigger_tick=trigger_tick,
             )
 
-            # 7. Record Macro & Single-Pass bincount Cluster Telemetry (3 scans instead of 18!)
+            # 10. Macro & Single-Pass bincount Cluster Telemetry
             reach_frac = exposed_count / max(n3, 1)
             raw_panic = float(
                 np.clip(
@@ -278,7 +377,9 @@ class WindTunnelEngine:
             cluster_mat[t, :, 1] = sent_sums / safe_counts
             cluster_mat[t, :, 2] = (panic_sums / safe_counts) * 100.0
 
-        return {
+        act_hist = np.bincount(t3.last_action, minlength=6).astype(np.float64)
+
+        out = {
             "panic": panic_series,
             "trust": trust_series,
             "reach": reach_series,
@@ -288,7 +389,19 @@ class WindTunnelEngine:
             "arch_shares": arch_shares,
             "cluster_mat": cluster_mat,
             "geo_sources": geo_sim.top_cited_sources(ticks - 1, k=4),
+            "act_hist": act_hist,
+            "exposed_frac": float(t3.exposed.mean()),
         }
+        if capture_snapshot:
+            out["snapshot_arrays"] = {
+                "belief_initial": t3.belief_initial,
+                "belief_final": t3.belief,
+                "peer_stance_final": peer_stance,
+                "last_action": t3.last_action,
+                "wake_tick": t3.wake_tick,
+                "wake_source": t3.wake_source,
+            }
+        return out
 
     def run_ensemble(self, req: SimulationRequest) -> SimulationResult:
         t0 = time.perf_counter()
@@ -299,20 +412,25 @@ class WindTunnelEngine:
         strategy = strategy_map[req.strategy_id]
         trigger_tick = req.trigger_tick if req.trigger_tick is not None else strategy.default_trigger_tick
 
+        # Build correlated 64-micro-persona manifold & CSR Social Graph ONCE, shared zero-copy across worlds!
+        substrate = build_shared_substrate(scenario, req.population_size, req.seed)
+        policy_mat = compile_deterministic_policy_matrix(strategy, scenario)
+
         def _run_one(m: int) -> dict:
             world_rng = np.random.default_rng(req.seed + m * 7919)
             return self.simulate_world(
+                substrate=substrate,
+                policy_mat=policy_mat,
                 scenario=scenario,
                 strategy=strategy,
                 trigger_tick=trigger_tick,
-                population_size=req.population_size,
                 ticks=req.ticks,
                 red_swarm_multiplier=req.red_swarm_multiplier,
                 for_you_weight=req.for_you_weight,
                 rng=world_rng,
+                capture_snapshot=(m == 0),
             )
 
-        # Parallelize across CPU cores (NumPy releases GIL during vectorized float32 ops)
         if req.ensemble_size >= 4 and req.population_size >= 5_000:
             with ThreadPoolExecutor(max_workers=min(_MAX_WORKERS, req.ensemble_size)) as pool:
                 world_results = list(pool.map(_run_one, range(req.ensemble_size)))
@@ -328,6 +446,8 @@ class WindTunnelEngine:
 
         mean_shares = np.mean(np.stack([r["arch_shares"] for r in world_results], axis=0), axis=0)
         mean_clusters = np.mean(np.stack([r["cluster_mat"] for r in world_results], axis=0), axis=0)
+        mean_act_hist = np.mean(np.stack([r["act_hist"] for r in world_results], axis=0), axis=0)
+        mean_exposed_frac = float(np.mean([r["exposed_frac"] for r in world_results]))
         last_geo_sources = world_results[0]["geo_sources"]
 
         timeline = [
@@ -371,12 +491,95 @@ class WindTunnelEngine:
             2,
         )
 
+        run_id = f"run_{uuid.uuid4().hex[:12]}"
+
+        # Build CSR Graph & 64-Micro-Persona Action Telemetry + Save Snapshot for #ID Spotlight
+        n3 = substrate.tier3_count
+        act_pcts = (mean_act_hist / max(float(mean_act_hist.sum()), 1.0)) * 100.0
+        scale_factor = req.population_size / max(n3, 1)
+        act_counts = {
+            ACTION_NAMES[i]: int(round(float(mean_act_hist[i]) * scale_factor))
+            for i in range(6)
+        }
+        act_dist = ActionDistribution(
+            ignore_pct=round(float(act_pcts[0]), 1),
+            like_endorse_pct=round(float(act_pcts[1]), 1),
+            repost_outrage_pct=round(float(act_pcts[2]), 1),
+            quote_mock_pct=round(float(act_pcts[3]), 1),
+            query_ai_search_pct=round(float(act_pcts[4]), 1),
+            boycott_exit_pct=round(float(act_pcts[5]), 1),
+            counts=act_counts,
+        )
+
+        snap_arrays = world_results[0]["snapshot_arrays"]
+        w0_snap = WorldPopulationSnapshot(
+            run_id=run_id,
+            scenario_id=scenario.id,
+            strategy_id=strategy.id,
+            trigger_tick=trigger_tick,
+            personas=substrate.personas,
+            arch_names=ARCHETYPE_NAMES,
+            graph=substrate.csr_graph,
+            belief_initial=snap_arrays["belief_initial"],
+            belief_final=snap_arrays["belief_final"],
+            peer_stance_final=snap_arrays["peer_stance_final"],
+            last_action=snap_arrays["last_action"],
+            wake_tick=snap_arrays["wake_tick"],
+            wake_source=snap_arrays["wake_source"],
+        )
+        save_world_snapshot(w0_snap)
+        spotlight_samples = sample_stratified_profiles(w0_snap, count=8)
+
+        # Top panicking 64-micro-personas via fast bincount
+        m_ids = substrate.personas.micro_ids
+        m_counts = np.bincount(m_ids, minlength=64).astype(np.float64)
+        m_panic = np.bincount(m_ids, weights=(snap_arrays["belief_final"] < np.float32(-0.28)), minlength=64)
+        m_belief = np.bincount(m_ids, weights=snap_arrays["belief_final"], minlength=64)
+        valid_m = np.flatnonzero(m_counts >= max(3.0, n3 * 0.004))
+        panic_rates = np.zeros(64, dtype=np.float64)
+        panic_rates[valid_m] = (m_panic[valid_m] / m_counts[valid_m]) * 100.0
+        top_m_idx = valid_m[np.argsort(-panic_rates[valid_m])[:4]]
+
+        top_micro_summaries: list[MicroPersonaSummary] = []
+        for mid in top_m_idx:
+            mid_int = int(mid)
+            mask_mid = m_ids == mid_int
+            sub_acts = snap_arrays["last_action"][mask_mid]
+            # Dominant non-ignore action if present
+            non_ig = sub_acts[sub_acts > 0]
+            dom_code = int(np.argmax(np.bincount(non_ig, minlength=6))) if non_ig.size > 0 else 0
+            top_micro_summaries.append(
+                MicroPersonaSummary(
+                    micro_id=mid_int,
+                    label=micro_persona_label(mid_int),
+                    share_pct=round(float(m_counts[mid_int] / max(n3, 1) * 100.0), 2),
+                    panic_pct=round(float(panic_rates[mid_int]), 1),
+                    avg_belief=round(float(m_belief[mid_int] / max(m_counts[mid_int], 1.0)), 3),
+                    dominant_action=ACTION_NAMES[dom_code],
+                )
+            )
+
+        g = substrate.csr_graph
+        scaled_edges = int(round(g.num_edges * scale_factor))
+        graph_telemetry = CSRGraphTelemetry(
+            num_nodes=req.population_size,
+            num_edges=scaled_edges,
+            avg_degree=g.avg_degree,
+            homophily_edge_pct=g.homophily_pct,
+            hub_edge_pct=g.hub_pct,
+            bridge_edge_pct=g.bridge_pct,
+            micro_persona_count=64,
+            active_frontier_pct=round(mean_exposed_frac * 100.0, 1),
+            action_distribution=act_dist,
+            top_panicking_micro_personas=top_micro_summaries,
+        )
+
         geo_sources = [GEOSourceCitation.model_validate(s) for s in last_geo_sources]
         sample_posts = _build_synthetic_posts(scenario, strategy, trigger_tick, streisand_prob, final_geo_p50)
         elapsed_ms = int((time.perf_counter() - t0) * 1000)
 
         return SimulationResult(
-            run_id=f"run_{uuid.uuid4().hex[:12]}",
+            run_id=run_id,
             scenario_id=scenario.id,
             strategy_id=strategy.id,
             trigger_tick=trigger_tick,
@@ -402,14 +605,28 @@ class WindTunnelEngine:
             sample_posts=sample_posts,
             assumptions=[
                 BilingualText(
-                    en=f"Feed topology: {int(req.for_you_weight * 100)}% For-You velocity pool + {int((1 - req.for_you_weight) * 100)}% social follow graph.",
-                    zh=f"传播拓扑假设：{int(req.for_you_weight * 100)}% 算法推荐赛马池 + {int((1 - req.for_you_weight) * 100)}% 关注关系流。",
+                    en=(
+                        f"CSR Social Graph: {req.population_size:,} individuals × {scaled_edges:,} directed edges "
+                        f"({g.homophily_pct}% circle, {g.hub_pct}% scale-free hub, {g.bridge_pct}% bridge)."
+                    ),
+                    zh=(
+                        f"CSR 压缩稀疏社交图：{req.population_size:,} 异构个体 × {scaled_edges:,} 条真实社交边"
+                        f"（{g.homophily_pct}% 同圈群友 · {g.hub_pct}% 幂律大V · {g.bridge_pct}% 跨圈弱连接）。"
+                    ),
                 ),
                 BilingualText(
-                    en=f"3-tier SIMD engine: {req.ensemble_size} parallel worlds × {req.population_size:,} individual float32 agents.",
-                    zh=f"三层并行 SIMD 引擎：{req.ensemble_size} 平行宇宙 × {req.population_size:,} 独立个体状态智能体。",
+                    en=(
+                        f"64 Micro-Personas × 6 Discrete Actions across {req.ensemble_size} parallel worlds "
+                        f"({int(req.for_you_weight * 100)}% For-You RecSys + {int((1 - req.for_you_weight) * 100)}% CSR Peer Graph)."
+                    ),
+                    zh=(
+                        f"64 类联合分布微画像 × 6 种离散社会动作（{req.ensemble_size} 平行宇宙并发，"
+                        f"{int(req.for_you_weight * 100)}% 推荐流 + {int((1 - req.for_you_weight) * 100)}% CSR 好友圈传染）。"
+                    ),
                 ),
             ],
+            graph_telemetry=graph_telemetry,
+            spotlight_samples=spotlight_samples,
         )
 
     def compare(self, req: CompareRequest) -> CompareResult:

@@ -1,4 +1,4 @@
-"""Core Pydantic models for PrismTwin simulations, scenarios, interrogation, and benchmarks."""
+"""Core Pydantic models for PrismTwin v0.6 simulations, CSR graph telemetry, policy distillation, and #ID spotlight."""
 
 from __future__ import annotations
 
@@ -36,6 +36,9 @@ class BlueStrategyOption(BaseModel):
     # Per-archetype direct impulse vector injected by Tier-1 LLM Agents ([-1.0, +1.0])
     archetype_impulses: dict[str, float] = Field(default_factory=dict)
     swarm_virality_boost: float = Field(default=0.0, ge=-0.5, le=0.8)
+    # v0.6 Light Society / AgentTorch Online Distilled 64x6 Conditional Policy Matrix
+    distilled_policy_matrix: list[list[float]] | None = None
+    peer_cascade_gain: float = Field(default=0.36, ge=0.05, le=0.95)
 
 
 class ScenarioConfig(BaseModel):
@@ -138,6 +141,97 @@ class GEOSourceCitation(BaseModel):
     title: BilingualText
 
 
+class ActionDistribution(BaseModel):
+    ignore_pct: float
+    like_endorse_pct: float
+    repost_outrage_pct: float
+    quote_mock_pct: float
+    query_ai_search_pct: float
+    boycott_exit_pct: float
+    counts: dict[str, int] = Field(default_factory=dict)
+
+
+class MicroPersonaSummary(BaseModel):
+    micro_id: int
+    label: BilingualText
+    share_pct: float
+    panic_pct: float
+    avg_belief: float
+    dominant_action: str
+
+
+class CSRGraphTelemetry(BaseModel):
+    num_nodes: int
+    num_edges: int
+    avg_degree: float
+    homophily_edge_pct: float
+    hub_edge_pct: float
+    bridge_edge_pct: float
+    micro_persona_count: int = 64
+    active_frontier_pct: float
+    action_distribution: ActionDistribution
+    top_panicking_micro_personas: list[MicroPersonaSummary] = Field(default_factory=list)
+
+
+class EgoNeighborNode(BaseModel):
+    neighbor_index: int
+    handle: str
+    tie_type: Literal["homophily_circle", "hub_follow", "weak_bridge"]
+    tie_label: BilingualText
+    micro_label: BilingualText
+    stance: float
+    last_action: str
+
+
+class IndividualAgentProfile(BaseModel):
+    agent_index: int
+    handle: str
+    micro_id: int
+    micro_label: BilingualText
+    macro_archetype: str
+    age_bracket: str
+    stake_label: BilingualText
+    channel_label: BilingualText
+    cognition_label: BilingualText
+    out_degree: int
+    in_degree: int
+    panicking_friends: int
+    peer_mean_stance: float
+    belief_initial: float
+    belief_final: float
+    primary_action: str
+    action_label: BilingualText
+    wake_hour: int
+    wake_source: BilingualText
+    diary: list[BilingualText] = Field(default_factory=list)
+    ego_neighbors: list[EgoNeighborNode] = Field(default_factory=list)
+
+
+class GrassrootsVoiceRecord(BaseModel):
+    agent_index: int
+    handle: str
+    micro_id: int
+    micro_label: BilingualText
+    macro_archetype: str
+    age_bracket: str
+    friends_panicking_ratio: str
+    discrete_action: str
+    action_label: BilingualText
+    stance_final: float
+    comment: BilingualText
+    inner_reason: BilingualText
+    synthetic_watermark: bool = True
+
+
+class DistilledPolicySummary(BaseModel):
+    micro_persona_count: int = 64
+    action_space_size: int = 6
+    peer_cascade_gain: float
+    rulebook_summary: BilingualText
+    most_hostile_segment: BilingualText
+    most_receptive_segment: BilingualText
+
+
 class SimulationSummary(BaseModel):
     peak_panic_p50: float
     peak_panic_p90: float
@@ -171,6 +265,8 @@ class SimulationResult(BaseModel):
     geo_sources: list[GEOSourceCitation] = Field(default_factory=list)
     sample_posts: list[SyntheticPost]
     assumptions: list[BilingualText]
+    graph_telemetry: CSRGraphTelemetry | None = None
+    spotlight_samples: list[IndividualAgentProfile] = Field(default_factory=list)
 
 
 class CompareResult(BaseModel):
@@ -198,6 +294,29 @@ class InterrogateResponse(BaseModel):
     persona_label: BilingualText
     answer: BilingualText
     llm_mode: Literal["deterministic_fast", "byok_hybrid"]
+    synthetic_watermark: bool = True
+
+
+class AgentSpotlightRequest(BaseModel):
+    run_id: str | None = None
+    scenario_id: str = "ev_battery_swarm"
+    strategy_id: str = "engineering_teardown"
+    agent_index: int = Field(default=0, ge=0, le=99_999)
+    population_size: int = Field(default=10_000, ge=500, le=100_000)
+    trigger_tick: int = Field(default=3, ge=0, le=23)
+    custom_response_text: str | None = Field(default=None, max_length=1200)
+    question: str | None = Field(default=None, max_length=500)
+    hydrate_llm: bool = True
+    seed: int = 42
+    byok: BYOKConfig | None = None
+
+
+class AgentSpotlightResponse(BaseModel):
+    profile: IndividualAgentProfile
+    hydrated_reply: BilingualText
+    flip_condition: BilingualText
+    llm_mode: Literal["vertex_ai", "byok_hybrid", "deterministic_fast"]
+    latency_ms: int = 0
     synthetic_watermark: bool = True
 
 
@@ -320,4 +439,6 @@ class CustomTestResult(BaseModel):
     geo_delta_p50: float
     causal_chain: list[CausalStep]
     agent_council: list[AgentTurnRecord] = Field(default_factory=list)
+    grassroots_voices: list[GrassrootsVoiceRecord] = Field(default_factory=list)
+    policy_distillation: DistilledPolicySummary | None = None
     harness: HarnessTelemetry | None = None

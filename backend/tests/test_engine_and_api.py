@@ -183,3 +183,55 @@ def test_fastapi_endpoints_interrogation_and_persistence() -> None:
     cb = custom_bad.json()
     assert cb["anatomy"]["streisand_risk_score"] >= 60
     assert cb["panic_delta_p90"] > cg["panic_delta_p90"] + 15.0
+    assert cb["policy_distillation"]["micro_persona_count"] == 64
+    assert len(cb["grassroots_voices"]) >= 6
+    assert cb["custom_run"]["graph_telemetry"]["num_edges"] > 50_000
+
+
+def test_csr_graph_invariants_and_individual_spotlight_api() -> None:
+    """Verify CSR 600k-class graph topology, 6-action distribution, and arbitrary #ID lazy hydration."""
+    client = TestClient(app)
+    run_resp = client.post(
+        "/api/simulations/run",
+        json={
+            "scenario_id": "ev_battery_swarm",
+            "strategy_id": "engineering_teardown",
+            "population_size": 10000,
+            "ensemble_size": 6,
+            "ticks": 24,
+            "seed": 42,
+        },
+    )
+    assert run_resp.status_code == 200
+    payload = run_resp.json()
+    run_id = payload["run_id"]
+    gt = payload["graph_telemetry"]
+    assert gt["micro_persona_count"] == 64
+    assert gt["num_nodes"] == 10000
+    assert gt["num_edges"] >= 90_000
+    assert len(payload["spotlight_samples"]) == 8
+
+    # Spotlight inspect arbitrary individual #3842 and #0
+    for target_idx in (3842, 0, 8999):
+        sp = client.post(
+            "/api/simulations/agent_spotlight",
+            json={
+                "run_id": run_id,
+                "scenario_id": "ev_battery_swarm",
+                "strategy_id": "engineering_teardown",
+                "agent_index": target_idx,
+                "population_size": 10000,
+                "question": "Why did you make this choice after seeing your friends react?",
+                "hydrate_llm": False,
+            },
+        )
+        assert sp.status_code == 200
+        sp_json = sp.json()
+        assert sp_json["synthetic_watermark"] is True
+        prof = sp_json["profile"]
+        assert prof["out_degree"] >= 8
+        assert len(prof["ego_neighbors"]) >= 4
+        assert len(prof["diary"]) == 4
+        assert "zh" in sp_json["hydrated_reply"]
+        assert "zh" in sp_json["flip_condition"]
+

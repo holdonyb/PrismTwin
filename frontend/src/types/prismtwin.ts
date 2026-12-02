@@ -92,6 +92,106 @@ export interface GEOSourceCitation {
   title: BilingualText;
 }
 
+export interface ActionDistribution {
+  ignore_pct: number;
+  like_endorse_pct: number;
+  repost_outrage_pct: number;
+  quote_mock_pct: number;
+  query_ai_search_pct: number;
+  boycott_exit_pct: number;
+  counts: Record<string, number>;
+}
+
+export interface MicroPersonaSummary {
+  micro_id: number;
+  label: BilingualText;
+  share_pct: number;
+  panic_pct: number;
+  avg_belief: number;
+  dominant_action: string;
+}
+
+export interface CSRGraphTelemetry {
+  num_nodes: number;
+  num_edges: number;
+  avg_degree: number;
+  homophily_edge_pct: number;
+  hub_edge_pct: number;
+  bridge_edge_pct: number;
+  micro_persona_count: number;
+  active_frontier_pct: number;
+  action_distribution: ActionDistribution;
+  top_panicking_micro_personas: MicroPersonaSummary[];
+}
+
+export interface EgoNeighborNode {
+  neighbor_index: number;
+  handle: string;
+  tie_type: "homophily_circle" | "hub_follow" | "weak_bridge";
+  tie_label: BilingualText;
+  micro_label: BilingualText;
+  stance: number;
+  last_action: string;
+}
+
+export interface IndividualAgentProfile {
+  agent_index: number;
+  handle: string;
+  micro_id: number;
+  micro_label: BilingualText;
+  macro_archetype: string;
+  age_bracket: string;
+  stake_label: BilingualText;
+  channel_label: BilingualText;
+  cognition_label: BilingualText;
+  out_degree: number;
+  in_degree: number;
+  panicking_friends: number;
+  peer_mean_stance: number;
+  belief_initial: number;
+  belief_final: number;
+  primary_action: string;
+  action_label: BilingualText;
+  wake_hour: number;
+  wake_source: BilingualText;
+  diary: BilingualText[];
+  ego_neighbors: EgoNeighborNode[];
+}
+
+export interface GrassrootsVoiceRecord {
+  agent_index: number;
+  handle: string;
+  micro_id: number;
+  micro_label: BilingualText;
+  macro_archetype: string;
+  age_bracket: string;
+  friends_panicking_ratio: string;
+  discrete_action: string;
+  action_label: BilingualText;
+  stance_final: number;
+  comment: BilingualText;
+  inner_reason: BilingualText;
+  synthetic_watermark: boolean;
+}
+
+export interface DistilledPolicySummary {
+  micro_persona_count: number;
+  action_space_size: number;
+  peer_cascade_gain: number;
+  rulebook_summary: BilingualText;
+  most_hostile_segment: BilingualText;
+  most_receptive_segment: BilingualText;
+}
+
+export interface AgentSpotlightResponse {
+  profile: IndividualAgentProfile;
+  hydrated_reply: BilingualText;
+  flip_condition: BilingualText;
+  llm_mode: "vertex_ai" | "byok_hybrid" | "deterministic_fast";
+  latency_ms: number;
+  synthetic_watermark: boolean;
+}
+
 export interface SimulationSummary {
   peak_panic_p50: number;
   peak_panic_p90: number;
@@ -122,6 +222,8 @@ export interface SimulationResult {
   geo_sources?: GEOSourceCitation[];
   sample_posts: SyntheticPost[];
   assumptions: BilingualText[];
+  graph_telemetry?: CSRGraphTelemetry | null;
+  spotlight_samples?: IndividualAgentProfile[];
 }
 
 export interface CompareResult {
@@ -244,5 +346,7 @@ export interface CustomTestResult {
   geo_delta_p50: number;
   causal_chain: CausalStep[];
   agent_council?: AgentTurnRecord[];
+  grassroots_voices?: GrassrootsVoiceRecord[];
+  policy_distillation?: DistilledPolicySummary | null;
   harness?: HarnessTelemetry | null;
 }
