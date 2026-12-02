@@ -351,10 +351,10 @@ export default function HomePage() {
     setInterrogateAns(null);
   }, []);
 
-  const runCustomDraftTest = async (overrideDraft?: string) => {
+  const runCustomDraftTest = async (overrideDraft?: string, syncDraftInput = true) => {
     const draftToTest = (overrideDraft ?? customDraft).trim();
     if (!draftToTest || !currentScenario) return;
-    if (overrideDraft !== undefined) setCustomDraft(overrideDraft);
+    if (overrideDraft !== undefined && syncDraftInput) setCustomDraft(overrideDraft);
     setErrorBanner(null);
     setSelectedCluster(null);
     setSelectedAction(null);
@@ -577,7 +577,8 @@ export default function HomePage() {
         if (demoRun) {
           setResult(demoRun);
           setBaselineRun(cmpBase);
-          setActiveTick(demoRun.ticks - 1);
+          setActiveTick(0);
+          setPlaying(true);
           const sc = scenarios.find((s) => s.id === scenarioId) || currentScenario;
           setCausalChain(buildPresetCausal(demoRun, cmpBase, sc));
         }
@@ -588,6 +589,14 @@ export default function HomePage() {
       const ctrl = new AbortController();
       abortRef.current = ctrl;
 
+      setPlaying(false);
+      setProgressPct(35);
+      setProgressStage(4);
+      setProgressText(
+        lang === "zh"
+          ? `正在并行演算 ${populationSize.toLocaleString()} 个体 × ${(populationSize * 12).toLocaleString()} 条 CSR 社交边...`
+          : `Simulating ${populationSize.toLocaleString()} CSR agents across 16 worlds...`
+      );
       setLoading(true);
       try {
         const res = await apiFetch("/api/simulations/run", {
@@ -609,8 +618,11 @@ export default function HomePage() {
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data: SimulationResult = await res.json();
+        setBackendOnline(true);
         setResult(data);
-        setActiveTick(data.ticks - 1);
+        setActiveTick(0);
+        setPlaying(true);
+        setRightTab("causal");
         const sc = scenarios.find((s) => s.id === scenarioId) || currentScenario;
         setCausalChain(buildPresetCausal(data, cmpBase, sc));
       } catch (err) {
@@ -627,6 +639,7 @@ export default function HomePage() {
       currentScenario,
       demoData,
       forYouWeight,
+      lang,
       populationSize,
       scenarios,
       selectedScenarioId,
@@ -635,6 +648,23 @@ export default function HomePage() {
       triggerHour,
     ]
   );
+
+  const handleLaunchSimulation = () => {
+    if (!currentScenario) return;
+    if (inputMode === "custom") {
+      runCustomDraftTest();
+      return;
+    }
+    const chosen =
+      currentScenario.strategies.find((s) => s.id === selectedStrategyId) || currentScenario.strategies[0];
+    if (!chosen) return;
+    if (useAgentHarness && chosen.action_type !== "do_nothing") {
+      const presetPrompt = `${chosen.name[lang]}：${chosen.description[lang]}`;
+      runCustomDraftTest(presetPrompt, false);
+    } else {
+      runSimulation(currentScenario.id, chosen.id, triggerHour);
+    }
+  };
 
   const runComparison = async () => {
     if (!currentScenario) return;
@@ -913,117 +943,16 @@ export default function HomePage() {
                       ))}
                     </div>
                   </div>
-
-                  {/* Hybrid Agent Harness Toggle */}
-                  <label className="flex cursor-pointer items-center justify-between rounded-xl border border-cyan-400/25 bg-cyan-400/[0.06] px-3 py-2 text-[11px]">
-                    <span className="flex items-center gap-1.5 font-medium text-cyan-200">
-                      <Cpu className="h-3.5 w-3.5 text-cyan-400" />
-                      {lang === "zh"
-                        ? "Vertex AI 64微画像策略蒸馏 + 草根原声"
-                        : "Vertex AI 64-Persona Policy + Grassroots"}
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={useAgentHarness}
-                      onChange={(e) => setUseAgentHarness(e.target.checked)}
-                      className="h-3.5 w-3.5 accent-cyan-400"
-                    />
-                  </label>
-
-                  <button
-                    onClick={() => runCustomDraftTest()}
-                    disabled={loading || !customDraft.trim()}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-cyan-400 py-2.5 text-xs font-semibold text-slate-950 shadow-[0_0_24px_rgba(34,211,238,0.3)] transition hover:bg-cyan-300 disabled:opacity-40"
-                  >
-                    <Play className="h-3.5 w-3.5 fill-current" />
-                    {loading
-                      ? lang === "zh"
-                        ? `在线策略蒸馏 + ${(populationSize * 12).toLocaleString()} 边 CSR 图谱演算中...`
-                        : "Distilling 64×6 policy & CSR graph..."
-                      : lang === "zh"
-                      ? `启动策略蒸馏 + ${populationSize.toLocaleString()} 人 CSR 图谱压测`
-                      : `Run Distilled Policy + ${populationSize.toLocaleString()} CSR Sim`}
-                  </button>
-
-                  {errorBanner && (
-                    <div className="rounded-xl border border-[#ff3b5c]/35 bg-[#ff3b5c]/10 px-3 py-2 text-[11px] text-rose-200">
-                      {errorBanner}
-                    </div>
-                  )}
-
-                  {/* Agent 0 Framing Scores + Exact Quote Landmine Cards */}
-                  {draftAnatomy && (
-                    <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-white/[0.025] p-3 text-[11px]">
-                      <div className="flex items-center justify-between">
-                        <span className="font-medium text-cyan-300">
-                          {lang === "zh" ? "Agent 0 语义力学诊断" : "Agent 0 Framing Scores"}
-                        </span>
-                        {harnessInfo && (
-                          <span className="font-mono text-[9px] text-slate-400">
-                            {harnessInfo.total_llm_calls} calls · ${(harnessInfo.total_cost_usd).toFixed(4)}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="space-y-1.5">
-                        {[
-                          { label: lang === "zh" ? "硬证据可信度" : "Evidence", val: draftAnatomy.evidence_score, col: "#22d3ee" },
-                          { label: lang === "zh" ? "共情安抚力" : "Empathy", val: draftAnatomy.empathy_score, col: "#10b981" },
-                          { label: lang === "zh" ? "史翠珊反弹风险" : "Streisand Risk", val: draftAnatomy.streisand_risk_score, col: "#ff3b5c" },
-                          { label: lang === "zh" ? "AI搜索信源权重" : "GEO Authority", val: draftAnatomy.geo_authority_score, col: "#f59e0b" },
-                        ].map((bar) => (
-                          <div key={bar.label}>
-                            <div className="mb-0.5 flex justify-between text-[10px]">
-                              <span className="text-slate-400">{bar.label}</span>
-                              <span className="font-mono tabular-nums text-slate-200">{bar.val}/100</span>
-                            </div>
-                            <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
-                              <div className="h-full rounded-full" style={{ width: `${bar.val}%`, backgroundColor: bar.col }} />
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-
-                      {/* Quote-level Landmines with 1-Click Apply Rewrite */}
-                      {draftAnatomy.quote_landmines && draftAnatomy.quote_landmines.length > 0 && (
-                        <div className="space-y-2 border-t border-white/[0.07] pt-2.5">
-                          <div className="flex items-center gap-1 font-semibold text-rose-300">
-                            <AlertTriangle className="h-3.5 w-3.5" />
-                            {lang === "zh" ? "抓出高危话柄（点击一键改写重测）" : "Detected Verbal Landmines"}
-                          </div>
-                          {draftAnatomy.quote_landmines.map((lm, idx) => (
-                            <div key={idx} className="rounded-lg border border-[#ff3b5c]/30 bg-[#ff3b5c]/[0.07] p-2">
-                              <div className="font-medium text-rose-200">“{lm.quote}”</div>
-                              <p className="mt-1 text-[10px] leading-relaxed text-slate-300">
-                                {lm.why_dangerous[lang]}
-                              </p>
-                              <button
-                                onClick={() => runCustomDraftTest(lm.rewrite[lang])}
-                                disabled={loading}
-                                className="mt-1.5 flex items-center gap-1 rounded-md border border-cyan-400/40 bg-cyan-400/10 px-2 py-1 text-[10px] font-medium text-cyan-200 hover:bg-cyan-400/20"
-                              >
-                                <Wand2 className="h-3 w-3" />
-                                {lang === "zh" ? "采纳 AI 改写并立刻重测" : "Apply Rewrite & Re-Test"}
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
                 </div>
               ) : (
                 <div className="space-y-1.5">
                   {currentScenario.strategies.map((st) => {
                     const active = st.id === selectedStrategyId;
                     return (
-                      <button
+                      <div
                         key={st.id}
-                        onClick={() => {
-                          setSelectedStrategyId(st.id);
-                          runSimulation(currentScenario.id, st.id, triggerHour);
-                        }}
-                        className={`w-full rounded-xl border px-3 py-2.5 text-left transition ${
+                        onClick={() => setSelectedStrategyId(st.id)}
+                        className={`cursor-pointer rounded-xl border px-3 py-2.5 text-left transition ${
                           active
                             ? "border-cyan-400/60 bg-cyan-400/[0.08]"
                             : "border-transparent bg-white/[0.025] hover:border-white/10"
@@ -1033,16 +962,23 @@ export default function HomePage() {
                           <span className={`text-xs font-medium ${active ? "text-white" : "text-slate-200"}`}>
                             {st.name[lang]}
                           </span>
-                          {st.streisand_risk >= 0.5 && (
-                            <span className="shrink-0 rounded-full bg-[#ff3b5c]/15 px-2 py-0.5 text-[10px] font-medium text-rose-300">
-                              {lang === "zh" ? "反弹高危" : "Rebound"}
-                            </span>
-                          )}
+                          <div className="flex items-center gap-1.5">
+                            {st.streisand_risk >= 0.5 && (
+                              <span className="shrink-0 rounded-full bg-[#ff3b5c]/15 px-2 py-0.5 text-[10px] font-medium text-rose-300">
+                                {lang === "zh" ? "反弹高危" : "Rebound"}
+                              </span>
+                            )}
+                            {active && (
+                              <span className="shrink-0 rounded-full bg-cyan-400/20 px-2 py-0.5 text-[10px] font-semibold text-cyan-300">
+                                {lang === "zh" ? "已选" : "Selected"}
+                              </span>
+                            )}
+                          </div>
                         </div>
                         <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-slate-400">
                           {st.description[lang]}
                         </p>
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -1110,6 +1046,126 @@ export default function HomePage() {
                     className="prism-slider"
                   />
                 </div>
+              </div>
+
+              {/* Unified Bottom Launch Control Zone (Visible in BOTH Custom & Preset modes!) */}
+              <div className="mt-4 space-y-2.5 border-t border-white/[0.07] pt-3.5">
+                <label className="flex cursor-pointer items-center justify-between rounded-xl border border-cyan-400/25 bg-cyan-400/[0.06] px-3 py-2 text-[11px]">
+                  <span className="flex items-center gap-1.5 font-medium text-cyan-200">
+                    <Cpu className="h-3.5 w-3.5 text-cyan-400" />
+                    {lang === "zh"
+                      ? "Gemini 3.5 策略蒸馏 + 草根原声"
+                      : "Gemini 3.5 Policy + Grassroots"}
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={useAgentHarness}
+                    onChange={(e) => setUseAgentHarness(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-cyan-400"
+                  />
+                </label>
+
+                <button
+                  onClick={handleLaunchSimulation}
+                  disabled={loading || (inputMode === "custom" && !customDraft.trim())}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-cyan-400 py-2.5 text-xs font-semibold text-slate-950 shadow-[0_0_24px_rgba(34,211,238,0.3)] transition hover:bg-cyan-300 disabled:opacity-40"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                  {loading
+                    ? lang === "zh"
+                      ? `正在推演 ${populationSize.toLocaleString()} 人 CSR 图谱 (${Math.round(progressPct)}%)...`
+                      : `Simulating ${populationSize.toLocaleString()} CSR Graph (${Math.round(progressPct)}%)...`
+                    : inputMode === "preset"
+                    ? lang === "zh"
+                      ? `启动所选预案推演 (${populationSize.toLocaleString()} 人)`
+                      : `Run Selected Preset (${populationSize.toLocaleString()})`
+                    : lang === "zh"
+                    ? `启动策略蒸馏 + ${populationSize.toLocaleString()} 人 CSR 压测`
+                    : `Run Distilled Policy + ${populationSize.toLocaleString()} CSR Sim`}
+                </button>
+
+                {inputMode === "preset" && (
+                  <button
+                    onClick={runComparison}
+                    disabled={comparing || loading}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.04] py-2 text-xs font-medium text-slate-200 transition hover:border-cyan-400/50 hover:bg-cyan-400/10 hover:text-white disabled:opacity-40"
+                  >
+                    <Scale className="h-3.5 w-3.5 text-cyan-300" />
+                    {comparing
+                      ? lang === "zh"
+                        ? "正在平行对撞 4 套预案..."
+                        : "Comparing all 4 presets..."
+                      : lang === "zh"
+                      ? "一键平行对撞全部 4 套预案"
+                      : "Compare All 4 Presets"}
+                  </button>
+                )}
+
+                {errorBanner && (
+                  <div className="rounded-xl border border-[#ff3b5c]/35 bg-[#ff3b5c]/10 px-3 py-2 text-[11px] text-rose-200">
+                    {errorBanner}
+                  </div>
+                )}
+
+                {draftAnatomy && (
+                  <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-white/[0.025] p-3 text-[11px]">
+                    <div className="flex items-center justify-between">
+                      <span className="font-medium text-cyan-300">
+                        {lang === "zh" ? "Agent 0 语义力学诊断" : "Agent 0 Framing Scores"}
+                      </span>
+                      {harnessInfo && (
+                        <span className="font-mono text-[9px] text-slate-400">
+                          {harnessInfo.total_llm_calls} calls · ${(harnessInfo.total_cost_usd).toFixed(4)}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      {[
+                        { label: lang === "zh" ? "硬证据可信度" : "Evidence", val: draftAnatomy.evidence_score, col: "#22d3ee" },
+                        { label: lang === "zh" ? "共情安抚力" : "Empathy", val: draftAnatomy.empathy_score, col: "#10b981" },
+                        { label: lang === "zh" ? "史翠珊反弹风险" : "Streisand Risk", val: draftAnatomy.streisand_risk_score, col: "#ff3b5c" },
+                        { label: lang === "zh" ? "AI搜索信源权重" : "GEO Authority", val: draftAnatomy.geo_authority_score, col: "#f59e0b" },
+                      ].map((bar) => (
+                        <div key={bar.label}>
+                          <div className="mb-0.5 flex justify-between text-[10px]">
+                            <span className="text-slate-400">{bar.label}</span>
+                            <span className="font-mono tabular-nums text-slate-200">{bar.val}/100</span>
+                          </div>
+                          <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                            <div className="h-full rounded-full" style={{ width: `${bar.val}%`, backgroundColor: bar.col }} />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {draftAnatomy.quote_landmines && draftAnatomy.quote_landmines.length > 0 && (
+                      <div className="space-y-2 border-t border-white/[0.07] pt-2.5">
+                        <div className="flex items-center gap-1 font-semibold text-rose-300">
+                          <AlertTriangle className="h-3.5 w-3.5" />
+                          {lang === "zh" ? "抓出高危话柄（点击一键改写重测）" : "Detected Verbal Landmines"}
+                        </div>
+                        {draftAnatomy.quote_landmines.map((lm, idx) => (
+                          <div key={idx} className="rounded-lg border border-[#ff3b5c]/30 bg-[#ff3b5c]/[0.07] p-2">
+                            <div className="font-medium text-rose-200">“{lm.quote}”</div>
+                            <p className="mt-1 text-[10px] leading-relaxed text-slate-300">{lm.why_dangerous[lang]}</p>
+                            <button
+                              onClick={() => {
+                                setInputMode("custom");
+                                runCustomDraftTest(lm.rewrite[lang], true);
+                              }}
+                              disabled={loading}
+                              className="mt-1.5 flex items-center gap-1 rounded-md border border-cyan-400/40 bg-cyan-400/10 px-2 py-1 text-[10px] font-medium text-cyan-200 hover:bg-cyan-400/20"
+                            >
+                              <Wand2 className="h-3 w-3" />
+                              {lang === "zh" ? "采纳 AI 改写并立刻重测" : "Apply Rewrite & Re-Test"}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           )}
