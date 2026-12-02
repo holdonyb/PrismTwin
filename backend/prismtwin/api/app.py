@@ -11,8 +11,9 @@ from fastapi.middleware.gzip import GZipMiddleware
 
 from prismtwin import __version__
 from prismtwin.engine.benchmark import run_benchmark_suite
-from prismtwin.engine.causal import run_custom_counterfactual_test
 from prismtwin.engine.simulator import compare_strategies, run_ensemble_simulation
+from prismtwin.harness.coupled_runner import run_agentic_counterfactual_test
+from prismtwin.harness.vertex_client import DEFAULT_INTERPRETER_MODEL, DEFAULT_VERTEX_LOCATION, get_llm_client
 from prismtwin.llm.router import enrich_posts_with_byok, interrogate_agent_persona
 from prismtwin.models import (
     BenchmarkSuiteReport,
@@ -71,10 +72,16 @@ def _cache_key(req: SimulationRequest) -> tuple:
 def health() -> dict:
     return {
         "status": "ok",
-        "version": __version__,
+        "version": "0.5.0-agentic",
         "sandbox_mode": "defensive_closed_only",
         "max_population": 100_000,
-        "perf_features": ["simd_float32", "multithread_ensemble", "gzip", "lru_cache"],
+        "agent_harness": {
+            "provider": "gcp_vertex_ai",
+            "location": DEFAULT_VERTEX_LOCATION,
+            "model": DEFAULT_INTERPRETER_MODEL,
+            "vertex_enabled": get_llm_client().vertex_enabled(),
+        },
+        "perf_features": ["vertex_parallel_council", "simd_float32", "multithread_ensemble", "gzip", "lru_cache"],
     }
 
 
@@ -149,9 +156,9 @@ async def api_interrogate(req: InterrogateRequest) -> InterrogateResponse:
 
 
 @app.post("/api/simulations/custom_test", response_model=CustomTestResult)
-def api_custom_test(req: CustomTestRequest, bg: BackgroundTasks) -> CustomTestResult:
+async def api_custom_test(req: CustomTestRequest, bg: BackgroundTasks) -> CustomTestResult:
     try:
-        res = run_custom_counterfactual_test(req)
+        res = await run_agentic_counterfactual_test(req)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     bg.add_task(store.save_run, res.custom_run)

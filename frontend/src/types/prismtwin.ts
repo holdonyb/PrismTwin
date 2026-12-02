@@ -161,12 +161,70 @@ export interface BenchmarkSuiteReport {
   avg_brier: number;
 }
 
+export interface QuoteDiagnosis {
+  quote: string;
+  why_dangerous: BilingualText;
+  rewrite: BilingualText;
+}
+
+export interface QuoteStrength {
+  quote: string;
+  why_effective: BilingualText;
+}
+
 export interface DraftAnatomy {
   evidence_score: number;
   empathy_score: number;
   streisand_risk_score: number;
   geo_authority_score: number;
   detected_cues: BilingualText[];
+  quote_landmines?: QuoteDiagnosis[];
+  quote_strengths?: QuoteStrength[];
+  archetype_impulses?: Record<string, number>;
+  geo_rag_verdict?: BilingualText | null;
+}
+
+export interface AgentTurnRecord {
+  round_num: number;
+  hour: number;
+  agent_id: string;
+  handle: string;
+  archetype: string;
+  role_label: BilingualText;
+  action: string;
+  stance_after: number;
+  stance_delta: number;
+  virality_push: number;
+  trigger_quote?: string;
+  rebuts_handle?: string;
+  monologue: BilingualText;
+  public_post: BilingualText;
+  synthetic_watermark: boolean;
+}
+
+export interface AgentTraceEntry {
+  step: string;
+  agent_id: string;
+  provider: "vertex_ai" | "byok" | "heuristic_fallback";
+  model: string;
+  latency_ms: number;
+  prompt_tokens: number;
+  output_tokens: number;
+  estimated_cost_usd: number;
+  cached: boolean;
+  note: string;
+}
+
+export interface HarnessTelemetry {
+  engine_mode: "vertex_agentic_hybrid" | "byok_agentic_hybrid" | "heuristic_fallback";
+  primary_model: string;
+  total_llm_calls: number;
+  total_tokens: number;
+  total_cost_usd: number;
+  llm_latency_ms: number;
+  simd_latency_ms: number;
+  cache_hit: boolean;
+  traces: AgentTraceEntry[];
 }
 
 export interface CausalStep {
@@ -185,4 +243,6 @@ export interface CustomTestResult {
   trust_delta_p50: number;
   geo_delta_p50: number;
   causal_chain: CausalStep[];
+  agent_council?: AgentTurnRecord[];
+  harness?: HarnessTelemetry | null;
 }

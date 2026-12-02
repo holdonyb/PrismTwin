@@ -1,11 +1,18 @@
-"""OpenAI-compatible BYOK LLM router & grounded agent interrogation."""
+"""OpenAI-compatible BYOK + native GCP Vertex AI router & grounded agent interrogation."""
 
 from __future__ import annotations
 
 import httpx
+from pydantic import BaseModel
 
 from prismtwin.framework.population import ARCHETYPE_SPECS
+from prismtwin.harness.vertex_client import DEFAULT_COUNCIL_MODEL, get_llm_client
 from prismtwin.models import BYOKConfig, BilingualText, InterrogateRequest, InterrogateResponse, SyntheticPost
+
+
+class _InterrogatePayload(BaseModel):
+    answer_en: str
+    answer_zh: str
 
 
 async def enrich_posts_with_byok(
@@ -66,48 +73,39 @@ async def enrich_posts_with_byok(
 
 
 async def interrogate_agent_persona(req: InterrogateRequest) -> InterrogateResponse:
-    """Interrogate a simulated behavioral cluster about why it panicked, stayed silent, or changed stance."""
+    """Interrogate a simulated behavioral cluster using Vertex AI natively (or BYOK override)."""
     spec = ARCHETYPE_SPECS.get(req.archetype) or ARCHETYPE_SPECS["Opportunist"]
     label = spec["label"]
 
-    if req.byok and req.byok.enabled and req.byok.api_key.strip():
-        url = req.byok.base_url.rstrip("/") + "/chat/completions"
-        headers = {
-            "Authorization": f"Bearer {req.byok.api_key.strip()}",
-            "Content-Type": "application/json",
-        }
-        payload = {
-            "model": req.byok.model,
-            "temperature": 0.65,
-            "max_tokens": 300,
-            "messages": [
-                {
-                    "role": "system",
-                    "content": (
-                        f"Roleplay as a representative of the '{req.archetype}' audience cluster in a defensive crisis simulation. "
-                        f"Your final panic rate is {req.panic_pct:.1f}%, average sentiment is {req.avg_sentiment:.2f}, "
-                        f"and Streisand rebound probability was {req.streisand_probability:.1f}%. "
-                        "Answer concisely in format: EN_ANSWER ### ZH_ANSWER"
-                    ),
-                },
-                {"role": "user", "content": req.question},
-            ],
-        }
-        try:
-            async with httpx.AsyncClient(timeout=12.0) as client:
-                resp = await client.post(url, headers=headers, json=payload)
-                resp.raise_for_status()
-                text = resp.json()["choices"][0]["message"]["content"].strip()
-                if "###" in text:
-                    en_a, zh_a = [s.strip() for s in text.split("###", 1)]
-                    return InterrogateResponse(
-                        archetype=req.archetype,
-                        persona_label=label,
-                        answer=BilingualText(en=en_a, zh=zh_a),
-                        llm_mode="byok_hybrid",
-                    )
-        except Exception:
-            pass
+    client = get_llm_client()
+    parsed, trace = await client.generate_structured(
+        step="agent_interrogate",
+        agent_id=f"interrogate_{req.archetype}",
+        system_prompt=(
+            f"You are an authentic, unvarnished representative of the '{req.archetype}' ({label.en} / {label.zh}) audience cluster "
+            f"inside a defensive crisis wargaming simulation. Do NOT sound like a polite AI assistant. "
+            f"Current cluster telemetry: panic={req.panic_pct:.1f}%, avg_sentiment={req.avg_sentiment:+.2f}, "
+            f"Streisand rebound probability={req.streisand_probability:.1f}%."
+        ),
+        user_prompt=(
+            f"Scenario={req.scenario_id}, Strategy={req.strategy_id}.\n"
+            f"Question from decision-maker: {req.question}\n"
+            "Answer concisely in 2-3 punchy sentences in both English (answer_en) and Chinese (answer_zh)."
+        ),
+        response_model=_InterrogatePayload,
+        model=DEFAULT_COUNCIL_MODEL,
+        temperature=0.65,
+        max_output_tokens=420,
+        byok=req.byok,
+    )
+
+    if parsed is not None:
+        return InterrogateResponse(
+            archetype=req.archetype,
+            persona_label=label,
+            answer=BilingualText(en=parsed.answer_en, zh=parsed.answer_zh),
+            llm_mode="byok_hybrid",
+        )
 
     # Grounded deterministic behavioral diagnostic fallback
     if req.streisand_probability >= 40.0:

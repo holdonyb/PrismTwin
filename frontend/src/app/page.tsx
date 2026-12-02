@@ -4,8 +4,10 @@ import dynamic from "next/dynamic";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
+  AlertTriangle,
   ArrowRight,
   Bot,
+  Cpu,
   Globe,
   KeyRound,
   MessageSquare,
@@ -18,11 +20,14 @@ import {
   Send,
   ShieldCheck,
   Sparkles,
+  Users,
+  Wand2,
   X,
 } from "lucide-react";
 import { FanChart } from "@/components/FanChart";
 import { SwarmCanvas } from "@/components/SwarmCanvas";
 import {
+  AgentTurnRecord,
   BenchmarkSuiteReport,
   BYOKConfig,
   CausalStep,
@@ -30,6 +35,7 @@ import {
   CompareResult,
   CustomTestResult,
   DraftAnatomy,
+  HarnessTelemetry,
   InterrogateResponse,
   Lang,
   ScenarioConfig,
@@ -51,6 +57,14 @@ interface DemoPayload {
 
 const DRAFT_STARTERS = [
   {
+    labelZh: "甩锅说明书382页（隐晦雷区）",
+    labelEn: "Subtle Victim-Blaming",
+    textZh:
+      "经过我们初步了解，该车主当时可能存在分心驾驶行为，且我们的智驾本来就只是辅助功能，说明书第382页早就写清楚了。大家不要被带节奏，也希望个别自媒体好自为之。",
+    textEn:
+      "Our preliminary review suggests driver distraction; our driver-assist feature is clearly documented on page 382 of the manual. Please don't fall for online hype, and certain bloggers should act responsibly.",
+  },
+  {
     labelZh: "硬核数据+第三方直播",
     labelEn: "Raw Logs + Live Lab",
     textZh:
@@ -66,29 +80,24 @@ const DRAFT_STARTERS = [
     textEn:
       "These viral clips are malicious defamation. Our legal team has issued cease-and-desist takedown notices and will sue anyone reposting false rumors.",
   },
-  {
-    labelZh: "纯套话模板通稿",
-    labelEn: "Generic PR Statement",
-    textZh:
-      "公司高度重视用户反馈，始终秉承质量第一的理念，目前一切生产经营正常，请大家不信谣不传谣。",
-    textEn:
-      "We take customer feedback seriously and remain committed to quality. Operations remain normal and we ask the public not to spread unverified rumors.",
-  },
 ];
 
 export default function HomePage() {
   const [lang, setLang] = useState<Lang>("zh");
   const [backendOnline, setBackendOnline] = useState<boolean>(false);
+  const [vertexReady, setVertexReady] = useState<boolean>(false);
   const [demoData, setDemoData] = useState<DemoPayload | null>(null);
   const [scenarios, setScenarios] = useState<ScenarioConfig[]>([]);
   const [selectedScenarioId, setSelectedScenarioId] = useState<string>("ev_battery_swarm");
   const [selectedStrategyId, setSelectedStrategyId] = useState<string>("engineering_teardown");
   const [inputMode, setInputMode] = useState<"custom" | "preset">("custom");
+  const [useAgentHarness, setUseAgentHarness] = useState<boolean>(true);
 
-  // User free-form crisis & response composer
   const [customCrisis, setCustomCrisis] = useState<string>("");
   const [customDraft, setCustomDraft] = useState<string>(DRAFT_STARTERS[0].textZh);
   const [draftAnatomy, setDraftAnatomy] = useState<DraftAnatomy | null>(null);
+  const [agentCouncil, setAgentCouncil] = useState<AgentTurnRecord[]>([]);
+  const [harnessInfo, setHarnessInfo] = useState<HarnessTelemetry | null>(null);
   const [causalChain, setCausalChain] = useState<CausalStep[]>([]);
   const [baselineRun, setBaselineRun] = useState<SimulationResult | null>(null);
 
@@ -97,7 +106,7 @@ export default function HomePage() {
   const [swarmMultiplier, setSwarmMultiplier] = useState<number>(1.0);
   const [forYouWeight, setForYouWeight] = useState<number>(0.7);
   const [metric, setMetric] = useState<"panic" | "trust" | "geo_pollution_pct" | "viral_reach_pct">("panic");
-  const [rightTab, setRightTab] = useState<"causal" | "compare" | "geo" | "feed">("causal");
+  const [rightTab, setRightTab] = useState<"council" | "causal" | "compare" | "geo">("council");
 
   const [result, setResult] = useState<SimulationResult | null>(null);
   const [comparison, setComparison] = useState<CompareResult | null>(null);
@@ -144,7 +153,6 @@ export default function HomePage() {
     }
   }, []);
 
-  // Build transparent causal steps for preset strategies too
   const buildPresetCausal = useCallback(
     (run: SimulationResult, base: SimulationResult | null, sc: ScenarioConfig | null): CausalStep[] => {
       if (!base || !sc) return [];
@@ -212,7 +220,6 @@ export default function HomePage() {
     []
   );
 
-  // Parallel bootstrap: Edge CDN /demoReplays.json + live backend probe
   useEffect(() => {
     let cancelled = false;
     fetch("/demoReplays.json")
@@ -229,13 +236,13 @@ export default function HomePage() {
           const cmp = payload.comparisons[firstSc.id] || null;
           setComparison(cmp);
           const base = cmp?.runs.find((r) => r.strategy_id === "do_nothing") || null;
-          const defRun =
-            cmp?.runs.find((r) => r.strategy_id === defStrat) || cmp?.runs[0] || null;
+          const defRun = cmp?.runs.find((r) => r.strategy_id === defStrat) || cmp?.runs[0] || null;
           setBaselineRun(base);
           if (defRun) {
             setResult(defRun);
             setActiveTick(defRun.ticks - 1);
             setCausalChain(buildPresetCausal(defRun, base, firstSc));
+            setRightTab("causal");
           }
         }
       })
@@ -246,9 +253,10 @@ export default function HomePage() {
         if (!res.ok) throw new Error("offline");
         return res.json();
       })
-      .then(() => {
+      .then((health) => {
         if (cancelled) return;
         setBackendOnline(true);
+        setVertexReady(Boolean(health?.agent_harness?.vertex_enabled));
         return fetch(`${API_BASE}/api/scenarios`);
       })
       .then((res) => (res && res.ok ? res.json() : null))
@@ -293,11 +301,13 @@ export default function HomePage() {
     setInterrogateAns(null);
   }, []);
 
-  const runCustomDraftTest = async () => {
-    if (!customDraft.trim() || !currentScenario) return;
+  const runCustomDraftTest = async (overrideDraft?: string) => {
+    const draftToTest = (overrideDraft ?? customDraft).trim();
+    if (!draftToTest || !currentScenario) return;
+    if (overrideDraft !== undefined) setCustomDraft(overrideDraft);
     setSelectedCluster(null);
     setInterrogateAns(null);
-    setRightTab("causal");
+    setRightTab(useAgentHarness ? "council" : "causal");
     setLoading(true);
     try {
       const res = await fetch(`${API_BASE}/api/simulations/custom_test`, {
@@ -306,7 +316,7 @@ export default function HomePage() {
         body: JSON.stringify({
           scenario_id: currentScenario.id,
           custom_crisis_text: customCrisis.trim() || null,
-          custom_response_text: customDraft.trim(),
+          custom_response_text: draftToTest,
           trigger_tick: Math.round(triggerHour / 2),
           population_size: populationSize,
           ensemble_size: 12,
@@ -314,11 +324,15 @@ export default function HomePage() {
           red_swarm_multiplier: swarmMultiplier,
           for_you_weight: forYouWeight,
           seed: 42,
+          use_agent_harness: useAgentHarness,
+          byok: byok.enabled && byok.api_key ? byok : null,
         }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data: CustomTestResult = await res.json();
       setDraftAnatomy(data.anatomy);
+      setAgentCouncil(data.agent_council || []);
+      setHarnessInfo(data.harness || null);
       setResult(data.custom_run);
       setBaselineRun(data.baseline_run);
       setCausalChain(data.causal_chain);
@@ -329,18 +343,15 @@ export default function HomePage() {
   };
 
   const runSimulation = useCallback(
-    async (
-      scenarioId = selectedScenarioId,
-      strategyId = selectedStrategyId,
-      hour = triggerHour
-    ) => {
+    async (scenarioId = selectedScenarioId, strategyId = selectedStrategyId, hour = triggerHour) => {
       setSelectedCluster(null);
       setInterrogateAns(null);
       setDraftAnatomy(null);
+      setAgentCouncil([]);
+      setHarnessInfo(null);
 
       const cmpBase =
-        demoData?.comparisons[scenarioId]?.runs.find((r) => r.strategy_id === "do_nothing") ||
-        baselineRun;
+        demoData?.comparisons[scenarioId]?.runs.find((r) => r.strategy_id === "do_nothing") || baselineRun;
 
       if (!backendOnline) {
         const demoRun =
@@ -386,9 +397,7 @@ export default function HomePage() {
         const sc = scenarios.find((s) => s.id === scenarioId) || currentScenario;
         setCausalChain(buildPresetCausal(data, cmpBase, sc));
       } catch (err) {
-        if ((err as Error).name !== "AbortError") {
-          setBackendOnline(false);
-        }
+        if ((err as Error).name !== "AbortError") setBackendOnline(false);
       } finally {
         setLoading(false);
       }
@@ -479,8 +488,8 @@ export default function HomePage() {
         llm_mode: "deterministic_fast",
         synthetic_watermark: true,
         answer: {
-          en: `Representative of ${selectedCluster.label.en} (panic ${selectedCluster.panic_pct}%, sentiment ${selectedCluster.avg_sentiment}): Algorithmic exposure velocity and perceived comment consensus drove our stance shift.`,
-          zh: `「${selectedCluster.label.zh}」代表反馈（恐慌率 ${selectedCluster.panic_pct}%，情绪均值 ${selectedCluster.avg_sentiment}）：推荐流高频推送与评论区共识决定了本群体的态度转向。`,
+          en: `Representative of ${selectedCluster.label.en} (panic ${selectedCluster.panic_pct}%): Algorithmic exposure and perceived consensus drove our shift.`,
+          zh: `「${selectedCluster.label.zh}」代表反馈（恐慌率 ${selectedCluster.panic_pct}%）：推荐流高频推送与评论区共识决定了本群体的态度转向。`,
         },
       });
     } finally {
@@ -525,25 +534,38 @@ export default function HomePage() {
 
       {/* Slim 56px Translucent Command Bar */}
       <header className="sticky top-0 z-30 border-b border-white/[0.07] bg-[#03050a]/80 backdrop-blur-2xl">
-        <div className="mx-auto flex max-w-[1520px] flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+        <div className="mx-auto flex max-w-[1560px] flex-wrap items-center justify-between gap-3 px-4 py-2.5">
           <div className="flex items-center gap-3">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-cyan-400/30 bg-cyan-400/10">
               <Radar className="h-4 w-4 text-cyan-300" />
             </div>
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2">
               <span className="text-sm font-semibold tracking-tight text-white">PrismTwin</span>
-              <span className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-2 py-0.5 text-[11px] text-slate-300">
+              <span className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-0.5 text-[11px] text-slate-300">
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
-                    backendOnline ? "bg-emerald-400 shadow-[0_0_8px_#34d399]" : "bg-amber-400"
+                    vertexReady
+                      ? "bg-cyan-400 shadow-[0_0_8px_#22d3ee]"
+                      : backendOnline
+                      ? "bg-emerald-400"
+                      : "bg-amber-400"
                   }`}
                 />
-                {backendOnline ? (lang === "zh" ? "实时引擎" : "Live SIMD") : lang === "zh" ? "边缘演示" : "Edge Demo"}
+                {vertexReady
+                  ? lang === "zh"
+                    ? "Vertex AI 智能体 + SIMD"
+                    : "Vertex AI Agents + SIMD"
+                  : backendOnline
+                  ? lang === "zh"
+                    ? "实时引擎"
+                    : "Live SIMD"
+                  : lang === "zh"
+                  ? "边缘演示"
+                  : "Edge Demo"}
               </span>
             </div>
           </div>
 
-          {/* Compact Segmented Scenario Switcher */}
           <div className="flex items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.025] p-1">
             {scenarios.map((sc) => {
               const active = sc.id === selectedScenarioId;
@@ -605,12 +627,11 @@ export default function HomePage() {
       </header>
 
       {/* Main Spatial Observatory Grid */}
-      <main className="mx-auto grid max-w-[1520px] grid-cols-1 gap-4 px-4 py-4 lg:grid-cols-12">
-        {/* Left Glass Rail: Free-Form Composer OR Preset Playbooks */}
+      <main className="mx-auto grid max-w-[1560px] grid-cols-1 gap-4 px-4 py-4 lg:grid-cols-12">
+        {/* Left Glass Rail: Agentic Free-Form Composer + Quote Landmines */}
         <aside className="flex flex-col gap-3 lg:col-span-3">
           {currentScenario && (
             <div className="glass-panel rounded-2xl p-4">
-              {/* Mode Toggle: Custom Free-Form vs Presets */}
               <div className="mb-3 grid grid-cols-2 gap-1 rounded-xl border border-white/[0.08] bg-white/[0.025] p-1 text-xs">
                 <button
                   onClick={() => setInputMode("custom")}
@@ -636,7 +657,7 @@ export default function HomePage() {
                 <div className="space-y-3">
                   <div>
                     <label className="mb-1 block text-[11px] font-medium text-slate-400">
-                      {lang === "zh" ? "① 突发危机/谣言（可留空沿用当前剧本）" : "① Crisis / Rumor (optional override)"}
+                      {lang === "zh" ? "① 突发危机/谣言（可留空沿用当前剧本）" : "① Crisis / Rumor (optional)"}
                     </label>
                     <input
                       type="text"
@@ -644,19 +665,17 @@ export default function HomePage() {
                       onChange={(e) => setCustomCrisis(e.target.value)}
                       placeholder={
                         lang === "zh"
-                          ? "如：TikTok 突然疯传我们出海耳机电池起火..."
-                          : "e.g., Viral TikTok claims our headphones overheated..."
+                          ? "如：旗舰电车高速智驾追尾工程车起火..."
+                          : "e.g., Viral clip shows highway crash..."
                       }
                       className="w-full rounded-xl border border-white/10 bg-black/50 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-cyan-400/60 focus:outline-none"
                     />
                   </div>
 
                   <div>
-                    <div className="mb-1 flex items-center justify-between">
-                      <label className="text-[11px] font-medium text-slate-300">
-                        {lang === "zh" ? "② 写下你准备发布的公关/澄清/动作" : "② Draft Your Response / Action"}
-                      </label>
-                    </div>
+                    <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                      {lang === "zh" ? "② 写下你的公关声明 / 公告 / 动作" : "② Draft Your Response"}
+                    </label>
                     <textarea
                       rows={4}
                       value={customDraft}
@@ -676,27 +695,49 @@ export default function HomePage() {
                     </div>
                   </div>
 
+                  {/* Hybrid Agent Harness Toggle */}
+                  <label className="flex cursor-pointer items-center justify-between rounded-xl border border-cyan-400/25 bg-cyan-400/[0.06] px-3 py-2 text-[11px]">
+                    <span className="flex items-center gap-1.5 font-medium text-cyan-200">
+                      <Cpu className="h-3.5 w-3.5 text-cyan-400" />
+                      {lang === "zh" ? "Vertex AI 多智能体耦合" : "Vertex AI Agent Harness"}
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={useAgentHarness}
+                      onChange={(e) => setUseAgentHarness(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-cyan-400"
+                    />
+                  </label>
+
                   <button
-                    onClick={runCustomDraftTest}
+                    onClick={() => runCustomDraftTest()}
                     disabled={loading || !customDraft.trim()}
                     className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-cyan-400 py-2.5 text-xs font-semibold text-slate-950 shadow-[0_0_24px_rgba(34,211,238,0.3)] transition hover:bg-cyan-300 disabled:opacity-40"
                   >
                     <Play className="h-3.5 w-3.5 fill-current" />
                     {loading
                       ? lang === "zh"
-                        ? "正在双平行世界对比压测..."
-                        : "Running Counterfactual Delta..."
+                        ? "10 个智能体正在阅读辩论并驱动状态机..."
+                        : "Agents debating & driving 10k SIMD..."
                       : lang === "zh"
-                      ? "压测我的文案（对比沉默基准）"
-                      : "Stress-Test Draft vs. Baseline"}
+                      ? "智能体深度解读 + 10万风洞压测"
+                      : "Run Agent Council + SIMD Test"}
                   </button>
 
-                  {/* Transparent 4-Lever Input Anatomy */}
+                  {/* Agent 0 Framing Scores + Exact Quote Landmine Cards */}
                   {draftAnatomy && (
-                    <div className="rounded-xl border border-white/[0.08] bg-white/[0.025] p-3 text-[11px]">
-                      <div className="mb-2 font-medium text-cyan-300">
-                        {lang === "zh" ? "引擎已将你的文案拆解为 4 项力学参数：" : "How the engine parsed your words:"}
+                    <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-white/[0.025] p-3 text-[11px]">
+                      <div className="flex items-center justify-between">
+                        <span className="font-medium text-cyan-300">
+                          {lang === "zh" ? "Agent 0 语义力学诊断" : "Agent 0 Framing Scores"}
+                        </span>
+                        {harnessInfo && (
+                          <span className="font-mono text-[9px] text-slate-400">
+                            {harnessInfo.total_llm_calls} calls · ${(harnessInfo.total_cost_usd).toFixed(4)}
+                          </span>
+                        )}
                       </div>
+
                       <div className="space-y-1.5">
                         {[
                           { label: lang === "zh" ? "硬证据可信度" : "Evidence", val: draftAnatomy.evidence_score, col: "#22d3ee" },
@@ -715,6 +756,32 @@ export default function HomePage() {
                           </div>
                         ))}
                       </div>
+
+                      {/* Quote-level Landmines with 1-Click Apply Rewrite */}
+                      {draftAnatomy.quote_landmines && draftAnatomy.quote_landmines.length > 0 && (
+                        <div className="space-y-2 border-t border-white/[0.07] pt-2.5">
+                          <div className="flex items-center gap-1 font-semibold text-rose-300">
+                            <AlertTriangle className="h-3.5 w-3.5" />
+                            {lang === "zh" ? "抓出高危话柄（点击一键改写重测）" : "Detected Verbal Landmines"}
+                          </div>
+                          {draftAnatomy.quote_landmines.map((lm, idx) => (
+                            <div key={idx} className="rounded-lg border border-[#ff3b5c]/30 bg-[#ff3b5c]/[0.07] p-2">
+                              <div className="font-medium text-rose-200">“{lm.quote}”</div>
+                              <p className="mt-1 text-[10px] leading-relaxed text-slate-300">
+                                {lm.why_dangerous[lang]}
+                              </p>
+                              <button
+                                onClick={() => runCustomDraftTest(lm.rewrite[lang])}
+                                disabled={loading}
+                                className="mt-1.5 flex items-center gap-1 rounded-md border border-cyan-400/40 bg-cyan-400/10 px-2 py-1 text-[10px] font-medium text-cyan-200 hover:bg-cyan-400/20"
+                              >
+                                <Wand2 className="h-3 w-3" />
+                                {lang === "zh" ? "采纳 AI 改写并立刻重测" : "Apply Rewrite & Re-Test"}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -758,7 +825,7 @@ export default function HomePage() {
               <div className="mt-4 space-y-3 border-t border-white/[0.07] pt-3.5 text-xs">
                 <div>
                   <div className="mb-1 flex justify-between">
-                    <span className="text-slate-400">{lang === "zh" ? "智能体规模" : "Agents (float32)"}</span>
+                    <span className="text-slate-400">{lang === "zh" ? "下游状态机规模" : "SIMD Population"}</span>
                     <span className="font-mono tabular-nums text-white">{populationSize.toLocaleString()}</span>
                   </div>
                   <input
@@ -822,21 +889,18 @@ export default function HomePage() {
         </aside>
 
         {/* Center Living Spatial Stage */}
-        <section className="flex flex-col gap-3.5 lg:col-span-6">
+        <section className="flex flex-col gap-3.5 lg:col-span-5">
           {result && (
             <>
-              {/* Telemetry Strip with Counterfactual Delta vs Do Nothing */}
               <div className="glass-panel grid grid-cols-2 divide-x divide-white/[0.07] rounded-2xl sm:grid-cols-4">
-                <div className="px-4 py-3">
-                  <div className="text-[11px] text-slate-400">{lang === "zh" ? "P90 峰值恐慌" : "P90 Peak Panic"}</div>
-                  <div className="mt-0.5 flex items-baseline gap-2">
-                    <span
-                      className={`font-mono text-2xl font-semibold tabular-nums ${
-                        result.summary.peak_panic_p90 >= 45 ? "text-[#ff3b5c]" : "text-white"
-                      }`}
-                    >
-                      {result.summary.peak_panic_p90}%
-                    </span>
+                <div className="px-3.5 py-3">
+                  <div className="text-[11px] text-slate-400">{lang === "zh" ? "P90 峰值恐慌" : "P90 Panic"}</div>
+                  <div
+                    className={`mt-0.5 font-mono text-xl font-semibold tabular-nums ${
+                      result.summary.peak_panic_p90 >= 45 ? "text-[#ff3b5c]" : "text-white"
+                    }`}
+                  >
+                    {result.summary.peak_panic_p90}%
                   </div>
                   {panicDelta !== null && (
                     <div
@@ -850,9 +914,9 @@ export default function HomePage() {
                   )}
                 </div>
 
-                <div className="px-4 py-3">
-                  <div className="text-[11px] text-slate-400">{lang === "zh" ? "48h 终态信任" : "48h Final Trust"}</div>
-                  <div className="mt-0.5 font-mono text-2xl font-semibold tabular-nums text-white">
+                <div className="px-3.5 py-3">
+                  <div className="text-[11px] text-slate-400">{lang === "zh" ? "48h 信任" : "48h Trust"}</div>
+                  <div className="mt-0.5 font-mono text-xl font-semibold tabular-nums text-white">
                     {result.summary.final_trust_p50}
                   </div>
                   {trustDelta !== null && (
@@ -867,10 +931,10 @@ export default function HomePage() {
                   )}
                 </div>
 
-                <div className="px-4 py-3">
-                  <div className="text-[11px] text-slate-400">{lang === "zh" ? "AI 搜索污染度" : "GEO Pollution"}</div>
+                <div className="px-3.5 py-3">
+                  <div className="text-[11px] text-slate-400">{lang === "zh" ? "AI搜索污染" : "GEO Poll."}</div>
                   <div
-                    className={`mt-0.5 font-mono text-2xl font-semibold tabular-nums ${
+                    className={`mt-0.5 font-mono text-xl font-semibold tabular-nums ${
                       result.summary.final_geo_pollution_p50 >= 40 ? "text-amber-300" : "text-white"
                     }`}
                   >
@@ -888,18 +952,19 @@ export default function HomePage() {
                   )}
                 </div>
 
-                <div className="px-4 py-3">
-                  <div className="text-[11px] text-slate-400">{lang === "zh" ? "综合尾部风险" : "Tail Risk Score"}</div>
-                  <div className="mt-0.5 font-mono text-2xl font-semibold tabular-nums text-cyan-300">
+                <div className="px-3.5 py-3">
+                  <div className="text-[11px] text-slate-400">{lang === "zh" ? "尾部风险" : "Tail Risk"}</div>
+                  <div className="mt-0.5 font-mono text-xl font-semibold tabular-nums text-cyan-300">
                     {result.summary.escalation_risk_score}
                   </div>
                   <div className="font-mono text-[10px] tabular-nums text-slate-500">
-                    {result.ensemble_size}w · {result.summary.elapsed_ms}ms
+                    {harnessInfo
+                      ? `LLM ${(harnessInfo.llm_latency_ms / 1000).toFixed(1)}s`
+                      : `${result.summary.elapsed_ms}ms`}
                   </div>
                 </div>
               </div>
 
-              {/* 60fps Living Swarm Particle Field + Floating Playback Scrubber */}
               <div className="relative">
                 <SwarmCanvas
                   clusters={activeClusters}
@@ -911,7 +976,7 @@ export default function HomePage() {
                   onSelectCluster={handleSelectCluster}
                   lang={lang}
                 />
-                <div className="absolute bottom-3 left-1/2 flex w-[92%] max-w-lg -translate-x-1/2 items-center gap-3 rounded-full border border-white/15 bg-[#050812]/85 px-3.5 py-1.5 backdrop-blur-xl">
+                <div className="absolute bottom-3 left-1/2 flex w-[92%] max-w-md -translate-x-1/2 items-center gap-3 rounded-full border border-white/15 bg-[#050812]/85 px-3.5 py-1.5 backdrop-blur-xl">
                   <button
                     onClick={() => {
                       if (activeTick >= result.ticks - 1) setActiveTick(0);
@@ -962,8 +1027,8 @@ export default function HomePage() {
                       onChange={(e) => setInterrogateQ(e.target.value)}
                       placeholder={
                         lang === "zh"
-                          ? "追问该群体：为什么看到官方回应后仍然恐慌/转向？"
-                          : "Ask this cluster: Why did you shift stance after the Blue Team action?"
+                          ? "用 Vertex AI 实时追问该群体：怎么改措辞你们才会信？"
+                          : "Ask this cluster via Vertex AI: What proof would change your mind?"
                       }
                       className="flex-1 rounded-xl border border-white/10 bg-black/50 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-cyan-400/60 focus:outline-none"
                     />
@@ -984,7 +1049,6 @@ export default function HomePage() {
                 </div>
               )}
 
-              {/* FanChart with Dashed Do-Nothing Baseline Ghost Line */}
               <div className="glass-panel rounded-2xl p-4">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.02] p-0.5">
@@ -999,7 +1063,7 @@ export default function HomePage() {
                       <button
                         key={k}
                         onClick={() => setMetric(k)}
-                        className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                        className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
                           metric === k ? "bg-white/15 text-white" : "text-slate-400 hover:text-slate-200"
                         }`}
                       >
@@ -1010,7 +1074,7 @@ export default function HomePage() {
                   {baselineRun && (
                     <span className="flex items-center gap-1.5 text-[11px] text-slate-400">
                       <span className="inline-block h-0 w-4 border-t border-dashed border-slate-400" />
-                      {lang === "zh" ? "虚线 = 不作为沉默基准" : "Dashed = Do-Nothing Baseline"}
+                      {lang === "zh" ? "虚线 = 不作为沉默基准" : "Dashed = Silent Baseline"}
                     </span>
                   )}
                 </div>
@@ -1031,14 +1095,23 @@ export default function HomePage() {
           )}
         </section>
 
-        {/* Right Tabbed Glass Intelligence Dock (Default Tab: Causal Chain!) */}
-        <aside className="flex flex-col gap-3 lg:col-span-3">
+        {/* Right Expanded Agent Council & Causal Intelligence Dock (4 cols for rich readable debate!) */}
+        <aside className="flex flex-col gap-3 lg:col-span-4">
           <div className="glass-panel flex flex-1 flex-col rounded-2xl p-4">
-            <div className="mb-4 grid grid-cols-4 gap-1 rounded-xl border border-white/[0.07] bg-white/[0.02] p-1 text-[11px]">
+            <div className="mb-3 grid grid-cols-4 gap-1 rounded-xl border border-white/[0.07] bg-white/[0.02] p-1 text-[11px]">
+              <button
+                onClick={() => setRightTab("council")}
+                className={`flex items-center justify-center gap-1 rounded-lg py-1.5 font-medium transition ${
+                  rightTab === "council" ? "bg-cyan-400/20 text-cyan-300" : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <Users className="h-3.5 w-3.5" />
+                {lang === "zh" ? "智能体辩论" : "Agents"}
+              </button>
               <button
                 onClick={() => setRightTab("causal")}
                 className={`rounded-lg py-1.5 font-medium transition ${
-                  rightTab === "causal" ? "bg-cyan-400/20 text-cyan-300" : "text-slate-400 hover:text-slate-200"
+                  rightTab === "causal" ? "bg-white/15 text-white" : "text-slate-400 hover:text-slate-200"
                 }`}
               >
                 {lang === "zh" ? "因果链" : "Why"}
@@ -1059,24 +1132,98 @@ export default function HomePage() {
               >
                 {lang === "zh" ? "AI信源" : "GEO"}
               </button>
-              <button
-                onClick={() => setRightTab("feed")}
-                className={`rounded-lg py-1.5 font-medium transition ${
-                  rightTab === "feed" ? "bg-white/15 text-white" : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                {lang === "zh" ? "情报流" : "Feed"}
-              </button>
             </div>
 
-            {/* Tab 0: Explicit Step-by-Step Causal Attribution Chain */}
+            {/* Harness Telemetry Banner when Vertex AI ran */}
+            {harnessInfo && (
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cyan-400/20 bg-cyan-400/[0.05] px-3 py-2 text-[10px] font-mono text-cyan-200">
+                <span>
+                  {harnessInfo.engine_mode === "vertex_agentic_hybrid"
+                    ? `Vertex AI · ${harnessInfo.primary_model}`
+                    : harnessInfo.engine_mode}
+                </span>
+                <span className="text-slate-300">
+                  {harnessInfo.total_llm_calls} calls · {harnessInfo.total_tokens.toLocaleString()} tok · $
+                  {harnessInfo.total_cost_usd.toFixed(4)}
+                </span>
+              </div>
+            )}
+
+            {/* Tab 0: Live Embodied 6-Agent Round 1 & Round 2 Debate Transcript */}
+            {rightTab === "council" && (
+              <div className="max-h-[610px] space-y-2.5 overflow-y-auto pr-1">
+                {agentCouncil.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-white/15 bg-white/[0.02] p-5 text-center text-xs text-slate-400">
+                    <Users className="mx-auto mb-2 h-6 w-6 text-cyan-400/70" />
+                    <p className="leading-relaxed">
+                      {lang === "zh"
+                        ? "点击左侧「智能体深度解读 + 10万风洞压测」，启动 6 位 Vertex AI 具身智能体阅读你的原话、抓出话柄、展开两轮互相辩论，并驱动下游 10 万状态机演化。"
+                        : "Click 'Run Agent Council + SIMD Test' on the left to launch 6 embodied Vertex AI agents debating your exact words across 2 rounds and driving the 100k SIMD state machine."}
+                    </p>
+                  </div>
+                ) : (
+                  agentCouncil.map((turn, idx) => {
+                    const isNeg = turn.stance_delta < -0.05;
+                    const isPos = turn.stance_delta > 0.05;
+                    return (
+                      <div
+                        key={`${turn.round_num}_${turn.agent_id}_${idx}`}
+                        className="rounded-xl border border-white/[0.08] bg-white/[0.025] p-3 text-xs"
+                      >
+                        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
+                          <div className="flex items-center gap-1.5">
+                            <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[9px] text-cyan-300">
+                              R{turn.round_num} · T+{turn.hour}h
+                            </span>
+                            <span className="flex items-center gap-1 font-mono text-[11px] font-semibold text-white">
+                              {turn.agent_id === "red_swarm_cmd" && <Bot className="h-3.5 w-3.5 text-[#ff3b5c]" />}
+                              {turn.handle}
+                            </span>
+                            <span className="text-[10px] text-slate-400">{turn.role_label[lang]}</span>
+                          </div>
+                          <span
+                            className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums ${
+                              isNeg
+                                ? "bg-[#ff3b5c]/15 text-rose-300"
+                                : isPos
+                                ? "bg-emerald-500/15 text-emerald-300"
+                                : "bg-white/10 text-slate-300"
+                            }`}
+                          >
+                            {turn.action} {turn.stance_delta >= 0 ? "+" : ""}
+                            {turn.stance_delta.toFixed(2)}
+                          </span>
+                        </div>
+
+                        {turn.trigger_quote && (
+                          <div className="mb-1.5 rounded border-l-2 border-[#ff3b5c] bg-[#ff3b5c]/[0.06] px-2 py-1 text-[10px] text-rose-200">
+                            {lang === "zh" ? "引爆原话：" : "Triggered by: "}“{turn.trigger_quote}”
+                          </div>
+                        )}
+                        {turn.rebuts_handle && (
+                          <div className="mb-1.5 text-[10px] font-mono text-amber-300">
+                            ↳ {lang === "zh" ? `交叉回应 ${turn.rebuts_handle}` : `Rebutting ${turn.rebuts_handle}`}
+                          </div>
+                        )}
+
+                        <p className="text-xs leading-relaxed text-slate-100">{turn.public_post[lang]}</p>
+
+                        <div className="mt-2 rounded-lg bg-black/40 px-2.5 py-1.5 text-[10px] leading-relaxed text-slate-400">
+                          <span className="font-semibold text-slate-300">
+                            {lang === "zh" ? "内心独白：" : "Private reasoning: "}
+                          </span>
+                          {turn.monologue[lang]}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
+
+            {/* Tab 1: Step-by-Step Causal Attribution Chain */}
             {rightTab === "causal" && (
               <div className="space-y-3">
-                <div className="text-[11px] leading-relaxed text-slate-400">
-                  {lang === "zh"
-                    ? "透明拆解你的输入如何一步步推动 10,000+ 智能体与 AI 搜索产生净变化："
-                    : "Step-by-step causal trace showing how your action bent the simulation vs. staying silent:"}
-                </div>
                 {causalChain.map((step) => {
                   const dotCol =
                     step.impact === "positive"
@@ -1085,10 +1232,7 @@ export default function HomePage() {
                       ? "bg-[#ff3b5c]"
                       : "bg-cyan-400";
                   return (
-                    <div
-                      key={step.stage}
-                      className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-3 text-xs"
-                    >
+                    <div key={step.stage} className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-3 text-xs">
                       <div className="mb-1 flex items-center justify-between gap-2">
                         <span className="flex items-center gap-1.5 font-semibold text-white">
                           <span className={`h-2 w-2 shrink-0 rounded-full ${dotCol}`} />
@@ -1102,11 +1246,20 @@ export default function HomePage() {
                     </div>
                   );
                 })}
+                {draftAnatomy?.geo_rag_verdict && (
+                  <div className="rounded-xl border border-amber-400/25 bg-amber-400/[0.05] p-3 text-[11px] text-amber-100">
+                    <div className="mb-1 flex items-center gap-1 font-semibold text-amber-300">
+                      <Search className="h-3.5 w-3.5" />
+                      {lang === "zh" ? "Agent 0 · AI 搜索 (GEO) 裁决" : "Agent 0 · AI-Search (GEO) Verdict"}
+                    </div>
+                    {draftAnatomy.geo_rag_verdict[lang]}
+                  </div>
+                )}
                 {draftAnatomy && draftAnatomy.detected_cues.length > 0 && (
                   <div className="rounded-xl border border-cyan-400/20 bg-cyan-400/[0.04] p-3 text-[11px]">
                     <div className="mb-1.5 flex items-center gap-1 font-medium text-cyan-300">
                       <ArrowRight className="h-3.5 w-3.5" />
-                      {lang === "zh" ? "命中的关键文案信号" : "Detected Linguistic Signals"}
+                      {lang === "zh" ? "命中的关键语义信号" : "Detected Semantic Signals"}
                     </div>
                     <ul className="space-y-1 text-slate-300">
                       {draftAnatomy.detected_cues.map((cue, idx) => (
@@ -1118,12 +1271,10 @@ export default function HomePage() {
               </div>
             )}
 
-            {/* Tab 1: Strategy Matrix */}
+            {/* Tab 2: Strategy Matrix */}
             {rightTab === "compare" && comparison && currentScenario && (
               <div className="flex flex-1 flex-col">
-                <p className="mb-4 text-xs leading-relaxed text-slate-300">
-                  {comparison.recommendation_reason[lang]}
-                </p>
+                <p className="mb-4 text-xs leading-relaxed text-slate-300">{comparison.recommendation_reason[lang]}</p>
                 <div className="space-y-2.5">
                   {[...comparison.runs]
                     .sort((a, b) => a.summary.escalation_risk_score - b.summary.escalation_risk_score)
@@ -1168,10 +1319,6 @@ export default function HomePage() {
                               }}
                             />
                           </div>
-                          <div className="mt-1.5 flex justify-between font-mono text-[10px] tabular-nums text-slate-400">
-                            <span>P90 Panic {r.summary.peak_panic_p90}%</span>
-                            <span>GEO {r.summary.final_geo_pollution_p50}%</span>
-                          </div>
                         </button>
                       );
                     })}
@@ -1179,14 +1326,11 @@ export default function HomePage() {
               </div>
             )}
 
-            {/* Tab 2: GEO Citations */}
+            {/* Tab 3: GEO Citations */}
             {rightTab === "geo" && result?.geo_sources && (
               <div className="space-y-2.5">
                 {result.geo_sources.map((src) => (
-                  <div
-                    key={src.doc_id}
-                    className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-3 text-xs"
-                  >
+                  <div key={src.doc_id} className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-3 text-xs">
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate font-mono text-[11px] text-slate-400">{src.domain_name}</span>
                       <span
@@ -1198,27 +1342,6 @@ export default function HomePage() {
                       </span>
                     </div>
                     <p className="mt-1.5 text-xs leading-relaxed text-slate-200">{src.title[lang]}</p>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* Tab 3: Synthetic Feed */}
-            {rightTab === "feed" && result && (
-              <div className="space-y-2.5 overflow-y-auto pr-0.5">
-                {result.sample_posts.map((post) => (
-                  <div
-                    key={post.id}
-                    className="rounded-xl border border-white/[0.07] bg-white/[0.025] p-3 text-xs"
-                  >
-                    <div className="mb-1 flex items-center justify-between gap-2">
-                      <span className="flex items-center gap-1.5 font-mono text-[11px] text-cyan-300">
-                        {post.author_tier === "red_swarm" && <Bot className="h-3.5 w-3.5 text-[#ff3b5c]" />}
-                        {post.author_handle}
-                      </span>
-                      <span className="font-mono text-[10px] tabular-nums text-slate-500">T+{post.hour}h</span>
-                    </div>
-                    <p className="text-xs leading-relaxed text-slate-300">{post.content[lang]}</p>
                   </div>
                 ))}
               </div>

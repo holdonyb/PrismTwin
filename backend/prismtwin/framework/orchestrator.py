@@ -105,6 +105,14 @@ class WindTunnelEngine:
         meme_boost = np.full(n3, 1.18, dtype=np.float32)
         meme_boost[arch_ids == meme_idx] = 1.60
 
+        # Agent-coupled per-archetype impulse vector injected from Tier-1 LLM Council
+        agent_arch_impulse = np.zeros(n3, dtype=np.float32)
+        if strategy.archetype_impulses:
+            for a_idx, a_name in enumerate(ARCHETYPE_NAMES):
+                imp_val = float(strategy.archetype_impulses.get(a_name, 0.0))
+                if abs(imp_val) > 1e-4:
+                    agent_arch_impulse[arch_ids == a_idx] = np.float32(imp_val)
+
         # Pre-allocate reusable float32 scratch buffers to minimize GC pressure at 100k scale
         wake_prob = np.empty(n3, dtype=np.float32)
         rand_buf = np.empty(n3, dtype=np.float32)
@@ -202,6 +210,9 @@ class WindTunnelEngine:
                 ramp = min(1.0, (dt + 1) / 3.0) * float(np.exp(-0.04 * max(0, dt - 6)))
                 blue_coeff = np.float32(0.24 * ramp * (0.70 * strategy.credibility_boost + 0.30 * strategy.empathy_score))
                 delta_buf += blue_coeff * cred_sens * t3.susceptibility
+                if strategy.archetype_impulses:
+                    # Direct heterogeneous belief pull from each archetype's Tier-1 LLM Agent debate outcome
+                    delta_buf += np.float32(0.20 * ramp) * agent_arch_impulse * t3.susceptibility
 
             t3.belief[active_viewers] = np.clip(t3.belief[active_viewers] + delta_buf[active_viewers], -1.0, 1.0)
 

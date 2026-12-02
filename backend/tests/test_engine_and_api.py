@@ -159,6 +159,7 @@ def test_fastapi_endpoints_interrogation_and_persistence() -> None:
             "trigger_tick": 3,
             "population_size": 10000,
             "ensemble_size": 8,
+            "use_agent_harness": False,
         },
     )
     assert custom_good.status_code == 200
@@ -175,6 +176,7 @@ def test_fastapi_endpoints_interrogation_and_persistence() -> None:
             "trigger_tick": 3,
             "population_size": 10000,
             "ensemble_size": 8,
+            "use_agent_harness": False,
         },
     )
     assert custom_bad.status_code == 200

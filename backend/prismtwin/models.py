@@ -33,6 +33,9 @@ class BlueStrategyOption(BaseModel):
     streisand_risk: float = Field(default=0.0, ge=0.0, le=1.0)
     empathy_score: float = Field(default=0.0, ge=-0.5, le=1.0)
     cost_tier: Literal["low", "medium", "high"] = "medium"
+    # Per-archetype direct impulse vector injected by Tier-1 LLM Agents ([-1.0, +1.0])
+    archetype_impulses: dict[str, float] = Field(default_factory=dict)
+    swarm_virality_boost: float = Field(default=0.0, ge=-0.5, le=0.8)
 
 
 class ScenarioConfig(BaseModel):
@@ -225,6 +228,64 @@ class DraftAnatomy(BaseModel):
     streisand_risk_score: int
     geo_authority_score: int
     detected_cues: list[BilingualText]
+    quote_landmines: list["QuoteDiagnosis"] = Field(default_factory=list)
+    quote_strengths: list["QuoteStrength"] = Field(default_factory=list)
+    archetype_impulses: dict[str, float] = Field(default_factory=dict)
+    geo_rag_verdict: BilingualText | None = None
+
+
+class QuoteDiagnosis(BaseModel):
+    quote: str
+    why_dangerous: BilingualText
+    rewrite: BilingualText
+
+
+class QuoteStrength(BaseModel):
+    quote: str
+    why_effective: BilingualText
+
+
+class AgentTurnRecord(BaseModel):
+    round_num: int  # 1 = direct reaction, 2 = cross-agent debate
+    hour: int
+    agent_id: str
+    handle: str
+    archetype: str
+    role_label: BilingualText
+    action: str
+    stance_after: float
+    stance_delta: float
+    virality_push: float
+    trigger_quote: str = ""
+    rebuts_handle: str = ""
+    monologue: BilingualText
+    public_post: BilingualText
+    synthetic_watermark: bool = True
+
+
+class AgentTraceEntry(BaseModel):
+    step: str
+    agent_id: str
+    provider: Literal["vertex_ai", "byok", "heuristic_fallback"]
+    model: str
+    latency_ms: int
+    prompt_tokens: int = 0
+    output_tokens: int = 0
+    estimated_cost_usd: float = 0.0
+    cached: bool = False
+    note: str = ""
+
+
+class HarnessTelemetry(BaseModel):
+    engine_mode: Literal["vertex_agentic_hybrid", "byok_agentic_hybrid", "heuristic_fallback"]
+    primary_model: str
+    total_llm_calls: int
+    total_tokens: int
+    total_cost_usd: float
+    llm_latency_ms: int
+    simd_latency_ms: int
+    cache_hit: bool = False
+    traces: list[AgentTraceEntry] = Field(default_factory=list)
 
 
 class CausalStep(BaseModel):
@@ -238,7 +299,7 @@ class CausalStep(BaseModel):
 class CustomTestRequest(BaseModel):
     scenario_id: str = "ev_battery_swarm"
     custom_crisis_text: str | None = Field(default=None, max_length=600)
-    custom_response_text: str = Field(min_length=4, max_length=800)
+    custom_response_text: str = Field(min_length=4, max_length=1200)
     trigger_tick: int = Field(default=3, ge=0, le=23)
     population_size: int = Field(default=10_000, ge=500, le=100_000)
     ensemble_size: int = Field(default=12, ge=4, le=32)
@@ -246,6 +307,8 @@ class CustomTestRequest(BaseModel):
     red_swarm_multiplier: float = Field(default=1.0, ge=0.0, le=2.0)
     for_you_weight: float = Field(default=0.70, ge=0.0, le=1.0)
     seed: int = 42
+    use_agent_harness: bool = True
+    byok: BYOKConfig | None = None
 
 
 class CustomTestResult(BaseModel):
@@ -256,3 +319,5 @@ class CustomTestResult(BaseModel):
     trust_delta_p50: float
     geo_delta_p50: float
     causal_chain: list[CausalStep]
+    agent_council: list[AgentTurnRecord] = Field(default_factory=list)
+    harness: HarnessTelemetry | None = None
