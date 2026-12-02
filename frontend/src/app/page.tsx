@@ -52,7 +52,29 @@ const BYOKDrawer = dynamic(
   { ssr: false }
 );
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
+const CLOUD_RUN_API = "https://prismtwin-api-77426305352.us-central1.run.app";
+
+async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
+  const isLocal =
+    typeof window !== "undefined" &&
+    (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+  const candidates = isLocal
+    ? [process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000", CLOUD_RUN_API]
+    : [process.env.NEXT_PUBLIC_API_BASE || CLOUD_RUN_API, ""];
+
+  let lastErr: unknown = null;
+  for (const base of candidates) {
+    try {
+      const res = await fetch(`${base}${path}`, init);
+      if (res.ok || res.status < 500) return res;
+      lastErr = new Error(`HTTP ${res.status}`);
+    } catch (err) {
+      if ((err as Error)?.name === "AbortError") throw err;
+      lastErr = err;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error("Network request failed");
+}
 
 interface DemoPayload {
   scenarios: ScenarioConfig[];
@@ -137,6 +159,7 @@ export default function HomePage() {
 
   const [loading, setLoading] = useState<boolean>(false);
   const [comparing, setComparing] = useState<boolean>(false);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const currentScenario = useMemo(
@@ -257,7 +280,7 @@ export default function HomePage() {
       })
       .catch(() => {});
 
-    fetch(`${API_BASE}/api/health`)
+    apiFetch("/api/health")
       .then((res) => {
         if (!res.ok) throw new Error("offline");
         return res.json();
@@ -266,7 +289,7 @@ export default function HomePage() {
         if (cancelled) return;
         setBackendOnline(true);
         setVertexReady(Boolean(health?.agent_harness?.vertex_enabled));
-        return fetch(`${API_BASE}/api/scenarios`);
+        return apiFetch("/api/scenarios");
       })
       .then((res) => (res && res.ok ? res.json() : null))
       .then((data: ScenarioConfig[] | null) => {
@@ -314,12 +337,13 @@ export default function HomePage() {
     const draftToTest = (overrideDraft ?? customDraft).trim();
     if (!draftToTest || !currentScenario) return;
     if (overrideDraft !== undefined) setCustomDraft(overrideDraft);
+    setErrorBanner(null);
     setSelectedCluster(null);
     setInterrogateAns(null);
     setRightTab(useAgentHarness ? "council" : "causal");
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/api/simulations/custom_test`, {
+      const res = await apiFetch("/api/simulations/custom_test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -339,6 +363,7 @@ export default function HomePage() {
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data: CustomTestResult = await res.json();
+      setBackendOnline(true);
       setDraftAnatomy(data.anatomy);
       setAgentCouncil(data.agent_council || []);
       setGrassrootsVoices(data.grassroots_voices || []);
@@ -349,6 +374,12 @@ export default function HomePage() {
       setBaselineRun(data.baseline_run);
       setCausalChain(data.causal_chain);
       setActiveTick(data.custom_run.ticks - 1);
+    } catch {
+      setErrorBanner(
+        lang === "zh"
+          ? "实时智能体服务连接超时，请检查网络代理或稍后重试。"
+          : "Live Agent API timed out or could not be reached. Please retry."
+      );
     } finally {
       setLoading(false);
     }
@@ -360,8 +391,8 @@ export default function HomePage() {
       setRightTab("spotlight");
       setSpotlightLoading(true);
       try {
-        if (backendOnline) {
-          const res = await fetch(`${API_BASE}/api/simulations/agent_spotlight`, {
+        try {
+          const res = await apiFetch("/api/simulations/agent_spotlight", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -379,9 +410,12 @@ export default function HomePage() {
             }),
           });
           if (res.ok) {
+            setBackendOnline(true);
             setActiveSpotlight(await res.json());
             return;
           }
+        } catch {
+          // fall back to local profile sample below
         }
         const localProf =
           result.spotlight_samples?.find((s) => s.agent_index === agentIndex) || result.spotlight_samples?.[0];
@@ -405,7 +439,7 @@ export default function HomePage() {
         setSpotlightLoading(false);
       }
     },
-    [backendOnline, byok, customDraft, inputMode, result]
+    [byok, customDraft, inputMode, result]
   );
 
   const runSimulation = useCallback(
@@ -442,7 +476,7 @@ export default function HomePage() {
 
       setLoading(true);
       try {
-        const res = await fetch(`${API_BASE}/api/simulations/run`, {
+        const res = await apiFetch("/api/simulations/run", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           signal: ctrl.signal,
@@ -497,7 +531,7 @@ export default function HomePage() {
     }
     setComparing(true);
     try {
-      const res = await fetch(`${API_BASE}/api/simulations/compare`, {
+      const res = await apiFetch("/api/simulations/compare", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -516,6 +550,8 @@ export default function HomePage() {
       setComparison(data);
       const base = data.runs.find((r) => r.strategy_id === "do_nothing") || null;
       if (base) setBaselineRun(base);
+    } catch {
+      setComparison(demoData?.comparisons[currentScenario.id] || null);
     } finally {
       setComparing(false);
     }
@@ -531,7 +567,7 @@ export default function HomePage() {
     setInterrogating(true);
     try {
       if (backendOnline) {
-        const res = await fetch(`${API_BASE}/api/simulations/interrogate`, {
+        const res = await apiFetch("/api/simulations/interrogate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -794,6 +830,12 @@ export default function HomePage() {
                       ? `启动策略蒸馏 + ${populationSize.toLocaleString()} 人 CSR 图谱压测`
                       : `Run Distilled Policy + ${populationSize.toLocaleString()} CSR Sim`}
                   </button>
+
+                  {errorBanner && (
+                    <div className="rounded-xl border border-[#ff3b5c]/35 bg-[#ff3b5c]/10 px-3 py-2 text-[11px] text-rose-200">
+                      {errorBanner}
+                    </div>
+                  )}
 
                   {/* Agent 0 Framing Scores + Exact Quote Landmine Cards */}
                   {draftAnatomy && (
