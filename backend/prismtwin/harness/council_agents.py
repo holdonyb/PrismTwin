@@ -200,7 +200,7 @@ async def run_agent_council_debate(
             response_model=_Round1AgentOutput,
             model=DEFAULT_COUNCIL_MODEL,
             temperature=0.65,
-            max_output_tokens=520,
+            max_output_tokens=760,
             byok=byok,
         )
         if parsed is None:
@@ -258,7 +258,7 @@ async def run_agent_council_debate(
             response_model=_Round2DebateOutput,
             model=DEFAULT_COUNCIL_MODEL,
             temperature=0.65,
-            max_output_tokens=480,
+            max_output_tokens=720,
             byok=byok,
         )
         if parsed is None:

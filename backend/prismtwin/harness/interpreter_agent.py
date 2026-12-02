@@ -68,7 +68,7 @@ async def run_interpreter_agent(
         response_model=_InterpreterPayload,
         model=DEFAULT_INTERPRETER_MODEL,
         temperature=0.25,
-        max_output_tokens=1100,
+        max_output_tokens=2048,
         byok=byok,
     )
 
