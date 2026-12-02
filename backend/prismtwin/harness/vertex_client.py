@@ -19,11 +19,12 @@ from prismtwin.models import AgentTraceEntry, BYOKConfig
 
 T = TypeVar("T", bound=BaseModel)
 
-# Default verified live on GCP project-98b66056-6645-40ae-b9e (2026-12-02)
+# Default verified live on GCP project-98b66056-6645-40ae-b9e (2026-12-02: Gemini 3.5 series on global)
 DEFAULT_VERTEX_PROJECT = os.environ.get("GOOGLE_CLOUD_PROJECT", "project-98b66056-6645-40ae-b9e")
-DEFAULT_VERTEX_LOCATION = os.environ.get("VERTEX_LOCATION", "us-central1")
-DEFAULT_INTERPRETER_MODEL = os.environ.get("VERTEX_INTERPRETER_MODEL", "gemini-2.5-flash")
-DEFAULT_COUNCIL_MODEL = os.environ.get("VERTEX_COUNCIL_MODEL", "gemini-2.5-flash")
+DEFAULT_VERTEX_LOCATION = os.environ.get("VERTEX_LOCATION", "global")
+DEFAULT_INTERPRETER_MODEL = os.environ.get("VERTEX_INTERPRETER_MODEL", "gemini-3.5-flash")
+DEFAULT_COUNCIL_MODEL = os.environ.get("VERTEX_COUNCIL_MODEL", "gemini-3.5-flash")
+DEFAULT_LITE_MODEL = os.environ.get("VERTEX_LITE_MODEL", "gemini-3.5-flash-lite")
 
 # Approximate blended USD per 1M tokens (2026 Flash tier)
 _INPUT_COST_PER_M = 0.30
@@ -189,8 +190,8 @@ class StructuredLLMClient:
             "maxOutputTokens": max_output_tokens,
             "responseMimeType": "application/json",
         }
-        # Disable slow hidden thinking tokens on Gemini 2.5 Flash for razor-sharp <1.2s agent latency
-        if "2.5-flash" in model:
+        # Disable slow hidden thinking tokens on Gemini 2.5 / 3 / 3.5 Flash for <1.2s structured JSON latency
+        if "flash" in model:
             gen_config["thinkingConfig"] = {"thinkingBudget": 0}
 
         payload = {

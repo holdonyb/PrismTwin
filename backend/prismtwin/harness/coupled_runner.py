@@ -1,10 +1,12 @@
-"""Coupled v0.6 Agentic + CSR Graph + 64-Persona Policy Distillation + Grassroots #ID Harness Runner."""
+"""Coupled v0.6 Agentic + CSR Graph + 64-Persona Policy Distillation + Real-Time NDJSON Streaming Runner."""
 
 from __future__ import annotations
 
 from collections import OrderedDict
+from collections.abc import AsyncIterator
 import asyncio
 import hashlib
+import json
 import time
 import numpy as np
 
@@ -32,7 +34,6 @@ from prismtwin.models import (
 )
 from prismtwin.scenarios.catalog import SCENARIOS, get_scenario
 
-# Semantic cache for identical (scenario, crisis, response, pop, mode) analyses
 _AGENT_CACHE: OrderedDict[
     str,
     tuple[DraftAnatomy, list[AgentTurnRecord], list[list[float]], float, DistilledPolicySummary, list[AgentTraceEntry]],
@@ -41,8 +42,8 @@ _MAX_AGENT_CACHE = 64
 
 
 def _agent_cache_key(req: CustomTestRequest, crisis_text: str) -> str:
-    byok_tag = f"byok:{req.byok.model}" if (req.byok and req.byok.enabled and req.byok.api_key) else "vertex"
-    raw = f"v06|{req.scenario_id}|{crisis_text.strip()}|{req.custom_response_text.strip()}|{req.trigger_tick}|{byok_tag}"
+    byok_tag = f"byok:{req.byok.model}" if (req.byok and req.byok.enabled and req.byok.api_key) else "vertex35"
+    raw = f"v061|{req.scenario_id}|{crisis_text.strip()}|{req.custom_response_text.strip()}|{req.trigger_tick}|{byok_tag}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
 
@@ -53,11 +54,6 @@ def _compile_coupled_strategy(
     distilled_matrix: list[list[float]] | None = None,
     peer_cascade_gain: float = 0.36,
 ) -> BlueStrategyOption:
-    """
-    True Multi-Layer Coupling:
-    Synthesize per-archetype pulls, Streisand risk, credibility, and 64x6 Conditional Policy Matrix
-    from Agent 0 + 6-Agent Council + Online Surrogate Policy Distiller.
-    """
     arch_pulls: dict[str, float] = dict(anatomy.archetype_impulses)
     agent_deltas_by_arch: dict[str, list[float]] = {}
     meme_or_attack_count = 0
@@ -129,12 +125,60 @@ def _compile_coupled_strategy(
     )
 
 
-async def run_agentic_counterfactual_test(req: CustomTestRequest) -> CustomTestResult:
+def _run_dual_csr_ensembles_sync(
+    base_scenario_id: str,
+    coupled_strategy: BlueStrategyOption,
+    req: CustomTestRequest,
+) -> tuple:
+    base_scenario = get_scenario(base_scenario_id)
+    scenario_copy = base_scenario.model_copy(deep=True)
+    if req.custom_crisis_text and req.custom_crisis_text.strip():
+        txt = req.custom_crisis_text.strip()
+        scenario_copy.seed_narrative = BilingualText(en=txt, zh=txt)
+    scenario_copy.strategies = [s for s in scenario_copy.strategies if s.id != coupled_strategy.id] + [coupled_strategy]
+
+    ephemeral_id = f"_tmp_ag_{base_scenario.id}_{int(time.time() * 1000000) % 1000000}"
+    scenario_copy.id = ephemeral_id
+    SCENARIOS[ephemeral_id] = scenario_copy
+    try:
+        baseline = run_ensemble_simulation(
+            SimulationRequest(
+                scenario_id=ephemeral_id,
+                strategy_id="do_nothing",
+                trigger_tick=req.trigger_tick,
+                population_size=req.population_size,
+                ensemble_size=req.ensemble_size,
+                ticks=req.ticks,
+                red_swarm_multiplier=req.red_swarm_multiplier,
+                for_you_weight=req.for_you_weight,
+                seed=req.seed,
+            )
+        )
+        custom_run = run_ensemble_simulation(
+            SimulationRequest(
+                scenario_id=ephemeral_id,
+                strategy_id=coupled_strategy.id,
+                trigger_tick=req.trigger_tick,
+                population_size=req.population_size,
+                ensemble_size=req.ensemble_size,
+                ticks=req.ticks,
+                red_swarm_multiplier=req.red_swarm_multiplier,
+                for_you_weight=req.for_you_weight,
+                seed=req.seed,
+            )
+        )
+    finally:
+        SCENARIOS.pop(ephemeral_id, None)
+
+    custom_run.scenario_id = base_scenario.id
+    baseline.scenario_id = base_scenario.id
+    return baseline, custom_run, scenario_copy.seed_narrative
+
+
+async def iter_agentic_counterfactual_events(req: CustomTestRequest) -> AsyncIterator[dict]:
     """
-    Full v0.6 Billion-Class Architecture Execution (Scheme C):
-    1. Parallel Phase 1 (Vertex AI): Agent 0 (Interpreter) + 64-Persona Policy Distiller + 6-Agent 2-Round Council.
-    2. Phase 2 (CSR + Surrogate SIMD): Shared 600k+ edge CSR Social Graph & 64 Micro-Personas × 6 Discrete Actions.
-    3. Phase 3 (Grassroots #ID Voices): Hydrate 8 real sampled grassroots #IDs from the CSR graph on Vertex AI.
+    Stream live incremental simulation events (for NDJSON SSE UI progress):
+    boot -> anatomy -> distillation -> council -> csr_done -> complete.
     """
     base_scenario = get_scenario(req.scenario_id)
     crisis_text = (
@@ -142,6 +186,14 @@ async def run_agentic_counterfactual_test(req: CustomTestRequest) -> CustomTestR
         if (req.custom_crisis_text and req.custom_crisis_text.strip())
         else f"{base_scenario.seed_narrative.zh} ({base_scenario.seed_narrative.en})"
     )
+
+    yield {
+        "event": "stage",
+        "step": 1,
+        "pct": 10,
+        "msg_zh": f"已连接 Vertex AI ({DEFAULT_INTERPRETER_MODEL})：并发启动原话雷区拆解、64微画像策略蒸馏与 6大V两轮辩论...",
+        "msg_en": f"Connected to Vertex AI ({DEFAULT_INTERPRETER_MODEL}): running Agent 0, 64-Persona Distiller & 6-KOL Debate...",
+    }
 
     llm_t0 = time.perf_counter()
     cache_hit = False
@@ -154,37 +206,100 @@ async def run_agentic_counterfactual_test(req: CustomTestRequest) -> CustomTestR
         anatomy, council, policy_mat_list, peer_gain, policy_summary, raw_traces = _AGENT_CACHE[cache_key]
         traces = [t.model_copy(update={"cached": True, "latency_ms": 0, "estimated_cost_usd": 0.0}) for t in raw_traces]
         cache_hit = True
+        yield {
+            "event": "anatomy",
+            "step": 2,
+            "pct": 35,
+            "msg_zh": "命中语义缓存：已完成原话雷区扫描与 64×6 策略张量加载",
+            "msg_en": "Semantic cache hit: loaded Agent 0 framing & 64×6 policy tensor",
+            "anatomy": anatomy.model_dump(),
+        }
+        yield {
+            "event": "council",
+            "step": 3,
+            "pct": 62,
+            "msg_zh": f"6 大核心大V两轮交叉辩论就绪（共 {len(council)} 条交锋）",
+            "msg_en": f"6-KOL 2-round debate ready ({len(council)} turns)",
+            "agent_council": [c.model_dump() for c in council],
+            "policy_distillation": policy_summary.model_dump(),
+        }
     elif req.use_agent_harness:
-        # Run Agent 0 + 6-Agent Council + 64-Persona Policy Distiller ALL concurrently!
-        (anatomy, t0_trace), (council, council_traces), (raw_mat_list, peer_gain, policy_summary, dist_trace) = (
-            await asyncio.gather(
-                run_interpreter_agent(
-                    client=client,
-                    crisis_text=crisis_text,
-                    response_text=req.custom_response_text,
-                    scenario_title=f"{base_scenario.title.en} / {base_scenario.title.zh}",
-                    byok=req.byok,
-                ),
-                run_agent_council_debate(
-                    client=client,
-                    crisis_text=crisis_text,
-                    response_text=req.custom_response_text,
-                    anatomy=None,
-                    trigger_tick=req.trigger_tick,
-                    byok=req.byok,
-                ),
-                run_policy_distiller_agent(
-                    client=client,
-                    crisis_text=crisis_text,
-                    response_text=req.custom_response_text,
-                    scenario=base_scenario,
-                    base_strategy=prelim_strat,
-                    anatomy=prelim_anatomy,
-                    byok=req.byok,
-                ),
+        t_a0 = asyncio.create_task(
+            run_interpreter_agent(
+                client=client,
+                crisis_text=crisis_text,
+                response_text=req.custom_response_text,
+                scenario_title=f"{base_scenario.title.en} / {base_scenario.title.zh}",
+                byok=req.byok,
             )
         )
-        # Re-anchor the distilled policy shift onto the exact post-debate coupled baseline
+        t_dist = asyncio.create_task(
+            run_policy_distiller_agent(
+                client=client,
+                crisis_text=crisis_text,
+                response_text=req.custom_response_text,
+                scenario=base_scenario,
+                base_strategy=prelim_strat,
+                anatomy=prelim_anatomy,
+                byok=req.byok,
+            )
+        )
+        t_council = asyncio.create_task(
+            run_agent_council_debate(
+                client=client,
+                crisis_text=crisis_text,
+                response_text=req.custom_response_text,
+                anatomy=None,
+                trigger_tick=req.trigger_tick,
+                byok=req.byok,
+            )
+        )
+
+        pending = {t_a0, t_dist, t_council}
+        anatomy = prelim_anatomy
+        t0_trace = None
+        raw_mat_list = []
+        peer_gain = 0.36
+        policy_summary = None
+        dist_trace = None
+        council: list[AgentTurnRecord] = []
+        council_traces: list[AgentTraceEntry] = []
+
+        while pending:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            for d in done:
+                if d is t_a0:
+                    anatomy, t0_trace = d.result()
+                    yield {
+                        "event": "anatomy",
+                        "step": 2,
+                        "pct": 30,
+                        "msg_zh": f"Agent 0 拆解完成（证据 {anatomy.evidence_score} · 史翠珊风险 {anatomy.streisand_risk_score}%），正在等待大V交叉辩论...",
+                        "msg_en": f"Agent 0 complete (Evidence {anatomy.evidence_score}, Streisand {anatomy.streisand_risk_score}%)",
+                        "anatomy": anatomy.model_dump(),
+                    }
+                elif d is t_dist:
+                    raw_mat_list, peer_gain, policy_summary, dist_trace = d.result()
+                    yield {
+                        "event": "distillation",
+                        "step": 2,
+                        "pct": 46,
+                        "msg_zh": f"64微画像×6动作策略张量蒸馏完成（圈层传染增益 {peer_gain}）...",
+                        "msg_en": f"Distilled 64×6 conditional policy tensor (peer gain {peer_gain})",
+                        "policy_distillation": policy_summary.model_dump(),
+                    }
+                elif d is t_council:
+                    council, council_traces = d.result()
+                    yield {
+                        "event": "council",
+                        "step": 3,
+                        "pct": 66,
+                        "msg_zh": f"6 大核心大V两轮交叉辩论完成（共 {len(council)} 条真实发言），开始驱动 {req.population_size:,} 人 CSR 图谱...",
+                        "msg_en": f"6-KOL debate complete ({len(council)} posts); launching {req.population_size:,}-node CSR graph...",
+                        "agent_council": [c.model_dump() for c in council],
+                    }
+
+        assert policy_summary is not None and t0_trace is not None and dist_trace is not None
         temp_coupled = _compile_coupled_strategy(req.custom_response_text, anatomy, council)
         det_prelim = compile_deterministic_policy_matrix(prelim_strat, base_scenario)
         det_coupled = compile_deterministic_policy_matrix(temp_coupled, base_scenario)
@@ -218,68 +333,22 @@ async def run_agentic_counterfactual_test(req: CustomTestRequest) -> CustomTestR
         peer_cascade_gain=peer_gain,
     )
 
-    # Phase 2: Identical-seed CSR Social Graph + 64-Persona Monte Carlo Ensembles
+    yield {
+        "event": "stage",
+        "step": 4,
+        "pct": 74,
+        "msg_zh": f"正在并行演算 {req.ensemble_size} 个平行宇宙 × {req.population_size:,} 个体 × ~{req.population_size * 12:,} 条 CSR 社交边...",
+        "msg_en": f"Simulating {req.ensemble_size} worlds × {req.population_size:,} agents × ~{req.population_size * 12:,} CSR edges...",
+    }
+
     simd_t0 = time.perf_counter()
-    scenario_copy = base_scenario.model_copy(deep=True)
-    if req.custom_crisis_text and req.custom_crisis_text.strip():
-        txt = req.custom_crisis_text.strip()
-        scenario_copy.seed_narrative = BilingualText(en=txt, zh=txt)
-    scenario_copy.strategies = [s for s in scenario_copy.strategies if s.id != coupled_strategy.id] + [coupled_strategy]
-
-    ephemeral_id = f"_tmp_ag_{base_scenario.id}_{int(time.time() * 1000) % 100000}"
-    scenario_copy.id = ephemeral_id
-    SCENARIOS[ephemeral_id] = scenario_copy
-    try:
-        baseline = run_ensemble_simulation(
-            SimulationRequest(
-                scenario_id=ephemeral_id,
-                strategy_id="do_nothing",
-                trigger_tick=req.trigger_tick,
-                population_size=req.population_size,
-                ensemble_size=req.ensemble_size,
-                ticks=req.ticks,
-                red_swarm_multiplier=req.red_swarm_multiplier,
-                for_you_weight=req.for_you_weight,
-                seed=req.seed,
-            )
-        )
-        custom_run = run_ensemble_simulation(
-            SimulationRequest(
-                scenario_id=ephemeral_id,
-                strategy_id=coupled_strategy.id,
-                trigger_tick=req.trigger_tick,
-                population_size=req.population_size,
-                ensemble_size=req.ensemble_size,
-                ticks=req.ticks,
-                red_swarm_multiplier=req.red_swarm_multiplier,
-                for_you_weight=req.for_you_weight,
-                seed=req.seed,
-            )
-        )
-    finally:
-        SCENARIOS.pop(ephemeral_id, None)
-
+    baseline, custom_run, seed_narr = await asyncio.to_thread(
+        _run_dual_csr_ensembles_sync,
+        base_scenario.id,
+        coupled_strategy,
+        req,
+    )
     simd_ms = int((time.perf_counter() - simd_t0) * 1000)
-    custom_run.scenario_id = base_scenario.id
-    baseline.scenario_id = base_scenario.id
-
-    # Phase 3: Scheme C Grassroots Representative Voices grounded in real simulated CSR #IDs!
-    grassroots_t0 = time.perf_counter()
-    live_llm_ok = req.use_agent_harness and (
-        cache_hit or any(t.provider in ("vertex_ai", "byok") for t in traces)
-    )
-    grassroots_voices, grass_traces = await hydrate_grassroots_cohort(
-        client=client,
-        profiles=custom_run.spotlight_samples[:8],
-        crisis_text=crisis_text,
-        response_text=req.custom_response_text,
-        use_llm=live_llm_ok,
-        byok=req.byok,
-    )
-    traces.extend(grass_traces)
-    llm_ms = int((time.perf_counter() - llm_t0) * 1000) - simd_ms
-    llm_ms = max(1, llm_ms)
-    _ = grassroots_t0
 
     if council:
         live_posts: list[SyntheticPost] = [
@@ -293,7 +362,7 @@ async def run_agentic_counterfactual_test(req: CustomTestRequest) -> CustomTestR
                 channel="for_you_video",
                 stance=-0.88,
                 virality_score=86.0,
-                content=scenario_copy.seed_narrative,
+                content=seed_narr,
             ),
             SyntheticPost(
                 id="post_user_blue",
@@ -324,6 +393,30 @@ async def run_agentic_counterfactual_test(req: CustomTestRequest) -> CustomTestR
                 )
             )
         custom_run.sample_posts = live_posts
+
+    yield {
+        "event": "csr_done",
+        "step": 5,
+        "pct": 88,
+        "msg_zh": f"CSR 48h 图谱演化完成（耗时 {simd_ms}ms），正在用 Gemini 3.5 Flash-Lite 具身唤醒 6 位草根 #ID 原声...",
+        "msg_en": f"CSR 48h contagion finished ({simd_ms}ms); hydrating 6 grassroots #ID voices...",
+        "custom_run": custom_run.model_dump(),
+        "baseline_run": baseline.model_dump(),
+    }
+
+    live_llm_ok = req.use_agent_harness and (
+        cache_hit or any(t.provider in ("vertex_ai", "byok") for t in traces)
+    )
+    grassroots_voices, grass_traces = await hydrate_grassroots_cohort(
+        client=client,
+        profiles=custom_run.spotlight_samples[:8],
+        crisis_text=crisis_text,
+        response_text=req.custom_response_text,
+        use_llm=live_llm_ok,
+        byok=req.byok,
+    )
+    traces.extend(grass_traces)
+    llm_ms = max(1, int((time.perf_counter() - llm_t0) * 1000) - simd_ms)
 
     panic_delta = round(custom_run.summary.peak_panic_p90 - baseline.summary.peak_panic_p90, 2)
     trust_delta = round(custom_run.summary.final_trust_p50 - baseline.summary.final_trust_p50, 2)
@@ -364,16 +457,8 @@ async def run_agentic_counterfactual_test(req: CustomTestRequest) -> CustomTestR
     t_hour = req.trigger_tick * 2
 
     top_agent = max(council, key=lambda a: abs(a.stance_delta) + a.virality_push * 0.5) if council else None
-    landmine_note_en = (
-        f" Flagged landmine quote: '{anatomy.quote_landmines[0].quote}'."
-        if anatomy.quote_landmines
-        else ""
-    )
-    landmine_note_zh = (
-        f" 抓出高危话柄：「{anatomy.quote_landmines[0].quote}」。"
-        if anatomy.quote_landmines
-        else ""
-    )
+    landmine_note_en = f" Flagged landmine quote: '{anatomy.quote_landmines[0].quote}'." if anatomy.quote_landmines else ""
+    landmine_note_zh = f" 抓出高危话柄：「{anatomy.quote_landmines[0].quote}」。" if anatomy.quote_landmines else ""
 
     gt = custom_run.graph_telemetry
     edges_num = gt.num_edges if gt else req.population_size * 12
@@ -456,7 +541,7 @@ async def run_agentic_counterfactual_test(req: CustomTestRequest) -> CustomTestR
         ),
     ]
 
-    return CustomTestResult(
+    final_res = CustomTestResult(
         anatomy=anatomy,
         custom_run=custom_run,
         baseline_run=baseline,
@@ -469,3 +554,25 @@ async def run_agentic_counterfactual_test(req: CustomTestRequest) -> CustomTestR
         policy_distillation=policy_summary,
         harness=harness_telemetry,
     )
+    yield {
+        "event": "complete",
+        "step": 6,
+        "pct": 100,
+        "msg_zh": "全链路风洞推演完成！正在自动回放 48h 传染过程...",
+        "msg_en": "Counterfactual wind-tunnel simulation complete!",
+        "result": final_res.model_dump(),
+    }
+
+
+async def stream_ndjson_custom_test(req: CustomTestRequest) -> AsyncIterator[str]:
+    async for payload in iter_agentic_counterfactual_events(req):
+        yield json.dumps(payload, ensure_ascii=False) + "\n"
+
+
+async def run_agentic_counterfactual_test(req: CustomTestRequest) -> CustomTestResult:
+    final_payload: dict | None = None
+    async for payload in iter_agentic_counterfactual_events(req):
+        if payload.get("event") == "complete":
+            final_payload = payload["result"]
+    assert final_payload is not None
+    return CustomTestResult.model_validate(final_payload)

@@ -181,34 +181,52 @@ def build_individual_profile(
     )
 
 
+def find_agent_index_by_action(
+    snap: WorldPopulationSnapshot,
+    action_name: str | None,
+    offset: int = 0,
+    fallback_index: int = 0,
+) -> int:
+    """Find a real individual #ID in the CSR snapshot who executed `action_name`."""
+    if not action_name or action_name not in ACTION_NAMES:
+        return int(max(0, min(snap.personas.count - 1, fallback_index)))
+    act_code = ACTION_NAMES.index(action_name)
+    cands = np.flatnonzero(snap.last_action == act_code)
+    if cands.size == 0:
+        return int(max(0, min(snap.personas.count - 1, fallback_index)))
+    # Rank by social centrality (in_degree) so sampled individuals have rich ego-networks
+    order = np.argsort(-snap.graph.in_degree[cands])
+    ranked = cands[order]
+    return int(ranked[offset % int(ranked.size)])
+
+
 def sample_stratified_profiles(
     snap: WorldPopulationSnapshot,
-    count: int = 8,
+    count: int = 10,
 ) -> list[IndividualAgentProfile]:
-    """Select `count` diverse, high-signal real individuals across archetypes and active actions."""
+    """Select diverse real individuals covering ALL 6 discrete actions and ALL 6 macro archetypes."""
     n = snap.personas.count
     picked: list[int] = []
     seen: set[int] = set()
 
-    # Prefer expressive/active individuals across each macro archetype first
-    for arch_idx in range(len(snap.arch_names)):
-        candidates = np.flatnonzero((snap.personas.arch_ids == arch_idx) & (snap.last_action > 0))
-        if candidates.size == 0:
-            candidates = np.flatnonzero(snap.personas.arch_ids == arch_idx)
-        if candidates.size > 0:
-            # Pick higher in-degree (socially connected) grassroots node near median/active percentile
-            degs = snap.graph.in_degree[candidates]
-            best_pos = int(candidates[int(np.argmax(degs))])
+    # 1. Guarantee at least 1 real #ID for EACH of the 6 discrete actions (if non-empty)
+    for act_code in (2, 3, 4, 5, 1, 0):
+        cands = np.flatnonzero(snap.last_action == act_code)
+        if cands.size > 0:
+            degs = snap.graph.in_degree[cands]
+            best_pos = int(cands[int(np.argmax(degs))])
             if best_pos not in seen:
                 seen.add(best_pos)
                 picked.append(best_pos)
 
-    # Fill remaining slots with AI-searchers & boycotters/endorsers
-    for target_act in (4, 5, 3, 1, 2):
+    # 2. Cover macro archetypes
+    for arch_idx in range(len(snap.arch_names)):
         if len(picked) >= count:
             break
-        cands = np.flatnonzero(snap.last_action == target_act)
-        for c in cands[:12]:
+        candidates = np.flatnonzero((snap.personas.arch_ids == arch_idx) & (snap.last_action > 0))
+        if candidates.size == 0:
+            candidates = np.flatnonzero(snap.personas.arch_ids == arch_idx)
+        for c in candidates[:16]:
             ci = int(c)
             if ci not in seen:
                 seen.add(ci)

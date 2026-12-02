@@ -10,6 +10,11 @@ interface SwarmCanvasProps {
   triggerTick: number;
   populationSize: number;
   totalEdges?: number;
+  loading?: boolean;
+  progressPct?: number;
+  progressStage?: number;
+  progressText?: string;
+  elapsedSec?: number;
   selectedClusterId: string | null;
   onSelectCluster: (cluster: ClusterNodeTelemetry) => void;
   lang: Lang;
@@ -56,6 +61,11 @@ export const SwarmCanvas = React.memo(function SwarmCanvas({
   triggerTick,
   populationSize,
   totalEdges,
+  loading = false,
+  progressPct = 0,
+  progressStage = 0,
+  progressText = "",
+  elapsedSec = 0,
   selectedClusterId,
   onSelectCluster,
   lang,
@@ -314,23 +324,89 @@ export const SwarmCanvas = React.memo(function SwarmCanvas({
         className={`h-full w-full ${hoveredId ? "cursor-pointer" : "cursor-crosshair"}`}
       />
 
-      {/* Crisp DOM-rendered floating cluster labels */}
+      {/* Crisp DOM-rendered floating cluster labels showing REAL panic % (not saturated 100% exposure!) */}
       {clusters.map((c) => {
         const leftPct = 12 + (c.x / 100) * 76;
         const topPct = 14 + (c.y / 100) * 72;
         const isSelected = selectedClusterId === c.id;
+        const shortName = c.label[lang].split(" / ")[0];
+        const panicVal = Math.round(c.panic_pct);
         return (
           <button
             key={c.id}
             onClick={() => onSelectCluster(c)}
             style={{ left: `${leftPct}%`, top: `${topPct}%` }}
-            className="pointer-events-auto absolute -translate-x-1/2 translate-y-6 rounded-full border border-white/10 bg-[#050812]/80 px-2.5 py-0.5 text-[11px] font-medium text-slate-200 backdrop-blur-md transition hover:border-cyan-400/60 hover:text-white"
+            className="pointer-events-auto absolute -translate-x-1/2 translate-y-6 whitespace-nowrap rounded-full border border-white/12 bg-[#050812]/88 px-2.5 py-0.5 text-[11px] font-medium text-slate-200 backdrop-blur-md transition hover:border-cyan-400/60 hover:text-white"
           >
-            <span className={isSelected ? "text-cyan-300" : ""}>{c.label[lang]}</span>
-            <span className="ml-1.5 font-mono text-[10px] text-slate-400">{Math.round(c.exposed_pct)}%</span>
+            <span className={isSelected ? "text-cyan-300" : ""}>{shortName}</span>
+            <span
+              className={`ml-1.5 font-mono text-[10px] font-semibold ${
+                panicVal >= 45 ? "text-rose-300" : panicVal >= 22 ? "text-amber-300" : "text-emerald-300"
+              }`}
+            >
+              {lang === "zh" ? `恐慌 ${panicVal}%` : `${panicVal}%`}
+            </span>
           </button>
         );
       })}
+
+      {/* Live Multi-Stage Simulation Mission-Control HUD Overlay when running */}
+      {loading && (
+        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#03060e]/82 px-6 backdrop-blur-md">
+          <div className="w-full max-w-md space-y-3 rounded-2xl border border-cyan-400/35 bg-[#060b18]/95 p-4 shadow-[0_0_40px_rgba(34,211,238,0.18)]">
+            <div className="flex items-center justify-between text-xs">
+              <span className="flex items-center gap-2 font-semibold text-cyan-300">
+                <span className="h-2 w-2 animate-ping rounded-full bg-cyan-400" />
+                {lang === "zh" ? "Vertex AI Gemini 3.5 实时推演中" : "Vertex AI Gemini 3.5 Live Run"}
+              </span>
+              <span className="font-mono text-[11px] tabular-nums text-slate-300">
+                {elapsedSec.toFixed(1)}s · {Math.max(5, Math.round(progressPct))}%
+              </span>
+            </div>
+
+            <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-300"
+                style={{ width: `${Math.max(6, Math.min(100, progressPct))}%` }}
+              />
+            </div>
+
+            <p className="text-[11px] leading-relaxed text-slate-200">
+              {progressText ||
+                (lang === "zh"
+                  ? "正在连接云端智能体集群与 60 万边 CSR 社交图谱..."
+                  : "Connecting to Vertex AI Council & 600k-edge CSR Social Graph...")}
+            </p>
+
+            <div className="grid grid-cols-5 gap-1 pt-0.5 text-center font-mono text-[9px]">
+              {[
+                { s: 1, zh: "①话柄扫描", en: "1.Agent0" },
+                { s: 2, zh: "②策略蒸馏", en: "2.Policy" },
+                { s: 3, zh: "③大V辩论", en: "3.Debate" },
+                { s: 4, zh: "④CSR传染", en: "4.CSR 50k" },
+                { s: 5, zh: "⑤草根唤醒", en: "5.#ID LLM" },
+              ].map((st) => {
+                const done = progressStage > st.s;
+                const active = progressStage === st.s;
+                return (
+                  <div
+                    key={st.s}
+                    className={`rounded-md border py-1 ${
+                      done
+                        ? "border-emerald-400/40 bg-emerald-400/15 text-emerald-300"
+                        : active
+                        ? "border-cyan-400 bg-cyan-400/20 font-semibold text-cyan-200"
+                        : "border-white/10 bg-white/[0.03] text-slate-500"
+                    }`}
+                  >
+                    {lang === "zh" ? st.zh : st.en}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Top-Left Live Field Badge */}
       <div className="pointer-events-none absolute left-4 top-3.5 flex items-center gap-2.5">

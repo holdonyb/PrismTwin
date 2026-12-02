@@ -158,9 +158,27 @@ export default function HomePage() {
   const [interrogating, setInterrogating] = useState<boolean>(false);
 
   const [loading, setLoading] = useState<boolean>(false);
+  const [progressPct, setProgressPct] = useState<number>(0);
+  const [progressStage, setProgressStage] = useState<number>(0);
+  const [progressText, setProgressText] = useState<string>("");
+  const [elapsedSec, setElapsedSec] = useState<number>(0);
+  const [selectedAction, setSelectedAction] = useState<string | null>(null);
+  const actionOffsetRef = useRef<Record<string, number>>({});
   const [comparing, setComparing] = useState<boolean>(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (!loading) return;
+    const t0 = performance.now();
+    setElapsedSec(0);
+    const timer = window.setInterval(() => {
+      const sec = (performance.now() - t0) / 1000;
+      setElapsedSec(sec);
+      setProgressPct((prev) => (prev < 92 ? Math.min(92, prev + 1.4) : prev));
+    }, 150);
+    return () => window.clearInterval(timer);
+  }, [loading]);
 
   const currentScenario = useMemo(
     () => scenarios.find((s) => s.id === selectedScenarioId) || scenarios[0] || null,
@@ -339,30 +357,35 @@ export default function HomePage() {
     if (overrideDraft !== undefined) setCustomDraft(overrideDraft);
     setErrorBanner(null);
     setSelectedCluster(null);
+    setSelectedAction(null);
     setInterrogateAns(null);
+    setPlaying(false);
     setRightTab(useAgentHarness ? "council" : "causal");
+    setProgressPct(8);
+    setProgressStage(1);
+    setProgressText(
+      lang === "zh"
+        ? "正在连接 Vertex AI Gemini 3.5 Flash 启动原话雷区拆解与策略蒸馏..."
+        : "Connecting to Vertex AI Gemini 3.5 Flash..."
+    );
     setLoading(true);
-    try {
-      const res = await apiFetch("/api/simulations/custom_test", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          scenario_id: currentScenario.id,
-          custom_crisis_text: customCrisis.trim() || null,
-          custom_response_text: draftToTest,
-          trigger_tick: Math.round(triggerHour / 2),
-          population_size: populationSize,
-          ensemble_size: 12,
-          ticks: 24,
-          red_swarm_multiplier: swarmMultiplier,
-          for_you_weight: forYouWeight,
-          seed: 42,
-          use_agent_harness: useAgentHarness,
-          byok: byok.enabled && byok.api_key ? byok : null,
-        }),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data: CustomTestResult = await res.json();
+
+    const reqBody = {
+      scenario_id: currentScenario.id,
+      custom_crisis_text: customCrisis.trim() || null,
+      custom_response_text: draftToTest,
+      trigger_tick: Math.round(triggerHour / 2),
+      population_size: populationSize,
+      ensemble_size: 12,
+      ticks: 24,
+      red_swarm_multiplier: swarmMultiplier,
+      for_you_weight: forYouWeight,
+      seed: 42,
+      use_agent_harness: useAgentHarness,
+      byok: byok.enabled && byok.api_key ? byok : null,
+    };
+
+    const applyComplete = (data: CustomTestResult) => {
       setBackendOnline(true);
       setDraftAnatomy(data.anatomy);
       setAgentCouncil(data.agent_council || []);
@@ -373,7 +396,66 @@ export default function HomePage() {
       setResult(data.custom_run);
       setBaselineRun(data.baseline_run);
       setCausalChain(data.causal_chain);
-      setActiveTick(data.custom_run.ticks - 1);
+      // Auto-play 48h contagion sweep from T+0h so the user sees the full dynamic evolution!
+      setActiveTick(0);
+      setPlaying(true);
+    };
+
+    try {
+      const res = await apiFetch("/api/simulations/custom_test_stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(reqBody),
+      });
+      if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      let gotComplete = false;
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop() || "";
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          const ev = JSON.parse(trimmed);
+          if (typeof ev.pct === "number") setProgressPct(ev.pct);
+          if (typeof ev.step === "number") setProgressStage(ev.step);
+          if (lang === "zh" && ev.msg_zh) setProgressText(ev.msg_zh);
+          if (lang === "en" && ev.msg_en) setProgressText(ev.msg_en);
+
+          if (ev.event === "anatomy" && ev.anatomy) {
+            setDraftAnatomy(ev.anatomy);
+          } else if (ev.event === "distillation" && ev.policy_distillation) {
+            setPolicyDistillation(ev.policy_distillation);
+          } else if (ev.event === "council" && ev.agent_council) {
+            setAgentCouncil(ev.agent_council);
+            if (ev.policy_distillation) setPolicyDistillation(ev.policy_distillation);
+          } else if (ev.event === "csr_done" && ev.custom_run) {
+            setResult(ev.custom_run);
+            if (ev.baseline_run) setBaselineRun(ev.baseline_run);
+          } else if (ev.event === "complete" && ev.result) {
+            applyComplete(ev.result as CustomTestResult);
+            gotComplete = true;
+          }
+        }
+      }
+
+      if (!gotComplete) {
+        const fbRes = await apiFetch("/api/simulations/custom_test", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(reqBody),
+        });
+        if (!fbRes.ok) throw new Error(`HTTP ${fbRes.status}`);
+        applyComplete(await fbRes.json());
+      }
     } catch {
       setErrorBanner(
         lang === "zh"
@@ -386,7 +468,13 @@ export default function HomePage() {
   };
 
   const inspectIndividualAgent = useCallback(
-    async (agentIndex: number, question?: string, hydrateLlm = true) => {
+    async (
+      agentIndex: number,
+      question?: string,
+      hydrateLlm = true,
+      filterAction?: string,
+      sampleOffset = 0
+    ) => {
       if (!result) return;
       setRightTab("spotlight");
       setSpotlightLoading(true);
@@ -400,6 +488,8 @@ export default function HomePage() {
               scenario_id: result.scenario_id,
               strategy_id: result.strategy_id,
               agent_index: agentIndex,
+              filter_action: filterAction || null,
+              sample_offset: sampleOffset,
               population_size: result.population_size,
               trigger_tick: result.trigger_tick,
               custom_response_text: inputMode === "custom" ? customDraft.trim() : null,
@@ -418,7 +508,10 @@ export default function HomePage() {
           // fall back to local profile sample below
         }
         const localProf =
-          result.spotlight_samples?.find((s) => s.agent_index === agentIndex) || result.spotlight_samples?.[0];
+          (filterAction
+            ? result.spotlight_samples?.find((s) => s.primary_action === filterAction)
+            : result.spotlight_samples?.find((s) => s.agent_index === agentIndex)) ||
+          result.spotlight_samples?.[0];
         if (localProf) {
           setActiveSpotlight({
             profile: localProf,
@@ -440,6 +533,27 @@ export default function HomePage() {
       }
     },
     [byok, customDraft, inputMode, result]
+  );
+
+  const handleSelectAction = useCallback(
+    (actionKey: string) => {
+      if (!result) return;
+      const nextOff = selectedAction === actionKey ? (actionOffsetRef.current[actionKey] || 0) + 1 : 0;
+      actionOffsetRef.current[actionKey] = nextOff;
+      setSelectedAction(actionKey);
+      const fallbackSample =
+        result.spotlight_samples?.find((s) => s.primary_action === actionKey)?.agent_index ?? 3842;
+      inspectIndividualAgent(
+        fallbackSample,
+        lang === "zh"
+          ? `你为什么在看到事件和官方回应后，做出了「${actionKey}」这个动作？`
+          : `Why did you choose '${actionKey}' after seeing the crisis and official response?`,
+        true,
+        actionKey,
+        nextOff
+      );
+    },
+    [inspectIndividualAgent, lang, result, selectedAction]
   );
 
   const runSimulation = useCallback(
@@ -658,8 +772,8 @@ export default function HomePage() {
                 />
                 {vertexReady
                   ? lang === "zh"
-                    ? "Vertex AI 策略蒸馏 + CSR图谱"
-                    : "Vertex AI Distilled + CSR"
+                    ? "Vertex AI Gemini 3.5 · CSR图谱"
+                    : "Gemini 3.5 + CSR Graph"
                   : backendOnline
                   ? lang === "zh"
                     ? "CSR 实时引擎"
@@ -1086,6 +1200,11 @@ export default function HomePage() {
                   triggerTick={result.trigger_tick}
                   populationSize={result.population_size}
                   totalEdges={result.graph_telemetry?.num_edges}
+                  loading={loading}
+                  progressPct={progressPct}
+                  progressStage={progressStage}
+                  progressText={progressText}
+                  elapsedSec={elapsedSec}
                   selectedClusterId={selectedCluster?.id || null}
                   onSelectCluster={handleSelectCluster}
                   lang={lang}
@@ -1121,11 +1240,14 @@ export default function HomePage() {
                 <CSRGraphStrip
                   telemetry={result.graph_telemetry}
                   distillation={policyDistillation}
+                  selectedAction={selectedAction}
+                  spotlightLoading={spotlightLoading}
                   lang={lang}
                   onOpenSpotlight={() => {
                     const firstIdx = result.spotlight_samples?.[0]?.agent_index ?? 3842;
                     inspectIndividualAgent(firstIdx, undefined, true);
                   }}
+                  onSelectAction={handleSelectAction}
                 />
               )}
 

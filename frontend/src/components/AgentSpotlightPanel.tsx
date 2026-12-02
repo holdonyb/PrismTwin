@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Dices,
   GitBranch,
@@ -55,6 +55,12 @@ export const AgentSpotlightPanel = React.memo(function AgentSpotlightPanel({
 
   const maxIdx = Math.max(0, populationSize - 1);
   const currentProfile = activeSpotlight?.profile || spotlightSamples[0] || null;
+
+  useEffect(() => {
+    if (activeSpotlight?.profile) {
+      setInputIndex(String(activeSpotlight.profile.agent_index));
+    }
+  }, [activeSpotlight]);
 
   const triggerIdLookup = (idx: number, hydrate = true) => {
     const clamped = Math.max(0, Math.min(maxIdx, Math.floor(idx)));

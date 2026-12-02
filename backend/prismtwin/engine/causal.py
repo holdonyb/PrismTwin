@@ -26,7 +26,7 @@ _EMPATHY_PATTERNS = re.compile(
     re.IGNORECASE,
 )
 _STREISAND_PATTERNS = re.compile(
-    r"(律师函|起诉|删帖|限流|封号|造谣者|严正警告|追究法律|不实言论|谣言止于|抹黑|法务|takedown|sue|lawsuit|cease|legal action|delete|defam|malicious|suppress)",
+    r"(律师函|起诉|删帖|限流|封号|造谣者|严正警告|追究法律|不实言论|谣言止于|抹黑|法务|好自为之|分心驾驶|说明书|带节奏|操作不当|takedown|sue|lawsuit|cease|legal action|delete|defam|malicious|suppress|distraction|manual|act responsibly)",
     re.IGNORECASE,
 )
 _GEO_PATTERNS = re.compile(

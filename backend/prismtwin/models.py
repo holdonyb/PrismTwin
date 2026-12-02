@@ -302,6 +302,8 @@ class AgentSpotlightRequest(BaseModel):
     scenario_id: str = "ev_battery_swarm"
     strategy_id: str = "engineering_teardown"
     agent_index: int = Field(default=0, ge=0, le=99_999)
+    filter_action: str | None = Field(default=None, max_length=32)
+    sample_offset: int = Field(default=0, ge=0, le=1000)
     population_size: int = Field(default=10_000, ge=500, le=100_000)
     trigger_tick: int = Field(default=3, ge=0, le=23)
     custom_response_text: str | None = Field(default=None, max_length=1200)

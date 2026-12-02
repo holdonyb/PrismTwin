@@ -6,7 +6,7 @@ import asyncio
 import time
 from pydantic import BaseModel, Field
 
-from prismtwin.harness.vertex_client import DEFAULT_COUNCIL_MODEL, StructuredLLMClient
+from prismtwin.harness.vertex_client import DEFAULT_COUNCIL_MODEL, DEFAULT_LITE_MODEL, StructuredLLMClient
 from prismtwin.models import (
     AgentSpotlightResponse,
     AgentTraceEntry,
@@ -132,7 +132,7 @@ async def hydrate_grassroots_cohort(
             system_prompt=sys_prompt,
             user_prompt=u_prompt,
             response_model=_BatchGrassrootsPayload,
-            model=DEFAULT_COUNCIL_MODEL,
+            model=DEFAULT_LITE_MODEL,
             temperature=0.68,
             max_output_tokens=1600,
             byok=byok,

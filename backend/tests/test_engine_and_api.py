@@ -235,3 +235,36 @@ def test_csr_graph_invariants_and_individual_spotlight_api() -> None:
         assert "zh" in sp_json["hydrated_reply"]
         assert "zh" in sp_json["flip_condition"]
 
+    # Test action-filtered #ID lookup (e.g. clicking '转发预警 / REPOST_OUTRAGE')
+    sp_act = client.post(
+        "/api/simulations/agent_spotlight",
+        json={
+            "run_id": run_id,
+            "scenario_id": "ev_battery_swarm",
+            "strategy_id": "engineering_teardown",
+            "filter_action": "QUERY_AI_SEARCH",
+            "sample_offset": 0,
+            "population_size": 10000,
+            "hydrate_llm": False,
+        },
+    )
+    assert sp_act.status_code == 200
+    assert sp_act.json()["profile"]["primary_action"] == "QUERY_AI_SEARCH"
+
+    # Test real-time NDJSON streaming endpoint
+    stream_resp = client.post(
+        "/api/simulations/custom_test_stream",
+        json={
+            "scenario_id": "ev_battery_swarm",
+            "custom_response_text": "经过初步了解车主存在分心驾驶，说明书第382页早写清楚了，个别自媒体好自为之。",
+            "trigger_tick": 3,
+            "population_size": 5000,
+            "ensemble_size": 4,
+            "use_agent_harness": False,
+        },
+    )
+    assert stream_resp.status_code == 200
+    lines = [ln for ln in stream_resp.text.splitlines() if ln.strip()]
+    assert len(lines) >= 3
+    assert '"event": "complete"' in lines[-1] or '"event":"complete"' in lines[-1]
+

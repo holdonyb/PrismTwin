@@ -8,14 +8,27 @@ from pathlib import Path
 from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import StreamingResponse
 
 from prismtwin import __version__
 from prismtwin.engine.benchmark import run_benchmark_suite
 from prismtwin.engine.simulator import compare_strategies, run_ensemble_simulation
-from prismtwin.framework.snapshot_cache import build_individual_profile, get_world_snapshot
-from prismtwin.harness.coupled_runner import run_agentic_counterfactual_test
+from prismtwin.framework.snapshot_cache import (
+    build_individual_profile,
+    find_agent_index_by_action,
+    get_world_snapshot,
+)
+from prismtwin.harness.coupled_runner import (
+    run_agentic_counterfactual_test,
+    stream_ndjson_custom_test,
+)
 from prismtwin.harness.grassroots_agents import hydrate_individual_spotlight
-from prismtwin.harness.vertex_client import DEFAULT_INTERPRETER_MODEL, DEFAULT_VERTEX_LOCATION, get_llm_client
+from prismtwin.harness.vertex_client import (
+    DEFAULT_INTERPRETER_MODEL,
+    DEFAULT_LITE_MODEL,
+    DEFAULT_VERTEX_LOCATION,
+    get_llm_client,
+)
 from prismtwin.llm.router import enrich_posts_with_byok, interrogate_agent_persona
 from prismtwin.models import (
     AgentSpotlightRequest,
@@ -41,13 +54,27 @@ _SIM_CACHE: OrderedDict[tuple, SimulationResult] = OrderedDict()
 _BENCH_CACHE: BenchmarkSuiteReport | None = None
 _MAX_CACHE = 128
 
+class _StreamSafeGZipMiddleware:
+    """Bypass GZip buffering on real-time NDJSON streaming endpoints for 0ms chunk flush."""
+
+    def __init__(self, app_inner) -> None:
+        self.app_inner = app_inner
+        self.gzip = GZipMiddleware(app_inner, minimum_size=1024)
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] == "http" and scope.get("path", "").endswith("_stream"):
+            await self.app_inner(scope, receive, send)
+        else:
+            await self.gzip(scope, receive, send)
+
+
 app = FastAPI(
     title="PrismTwin Counterfactual Narrative Wind Tunnel API",
-    version="0.6.0",
-    description="Billion-Architecture CSR Social Graph + 64-Persona Online Policy Distillation + Lazy #ID Hydration API.",
+    version="0.6.1",
+    description="Billion-Architecture CSR Social Graph + Gemini 3.5 Policy Distillation + Real-Time NDJSON Stream API.",
 )
 
-app.add_middleware(GZipMiddleware, minimum_size=1024)
+app.add_middleware(_StreamSafeGZipMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -75,7 +102,7 @@ def _cache_key(req: SimulationRequest) -> tuple:
 def health() -> dict:
     return {
         "status": "ok",
-        "version": "0.6.0-csr-distilled",
+        "version": "0.6.1-gemini35-stream",
         "sandbox_mode": "defensive_closed_only",
         "max_population": 100_000,
         "micro_personas": 64,
@@ -85,6 +112,7 @@ def health() -> dict:
             "provider": "gcp_vertex_ai",
             "location": DEFAULT_VERTEX_LOCATION,
             "model": DEFAULT_INTERPRETER_MODEL,
+            "lite_model": DEFAULT_LITE_MODEL,
             "vertex_enabled": get_llm_client().vertex_enabled(),
         },
         "perf_features": [
@@ -200,7 +228,13 @@ async def api_agent_spotlight(req: AgentSpotlightRequest) -> AgentSpotlightRespo
         if snap is None:
             raise HTTPException(status_code=500, detail="Failed to materialize population snapshot")
 
-    profile = build_individual_profile(snap, req.agent_index, max_neighbors=8)
+    target_idx = find_agent_index_by_action(
+        snap,
+        req.filter_action,
+        offset=req.sample_offset,
+        fallback_index=req.agent_index,
+    )
+    profile = build_individual_profile(snap, target_idx, max_neighbors=8)
     resp_text = (
         req.custom_response_text.strip()
         if (req.custom_response_text and req.custom_response_text.strip())
@@ -230,6 +264,24 @@ async def api_custom_test(req: CustomTestRequest, bg: BackgroundTasks) -> Custom
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     bg.add_task(store.save_run, res.custom_run)
     return res
+
+
+@app.post("/api/simulations/custom_test_stream")
+async def api_custom_test_stream(req: CustomTestRequest) -> StreamingResponse:
+    """Real-time NDJSON progress & incremental telemetry stream for instant UI feedback."""
+    try:
+        get_scenario(req.scenario_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    return StreamingResponse(
+        stream_ndjson_custom_test(req),
+        media_type="application/x-ndjson",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @app.get("/api/benchmarks", response_model=BenchmarkSuiteReport)
